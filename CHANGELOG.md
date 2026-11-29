@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.3] - 2026-11-29
+
+### Changed
+
+- The client platform follows DSH 0.2.3-alpha.3: `react` and `react-dom` are `^19.3.1` and `@types/react` and `@types/react-dom` are `~19.3`. The browser bundle is unchanged: `react` stays external and resolves from the host's module table, which now ships React 19.3.
+- `@deepseek-ai/dsh-client-connection` and `@deepseek-ai/dsh-client-ui-slots` are declared devDependencies at `0.2.3-alpha.3`. They used to arrive as auto-installed peers pinned at `0.1.1-rc.2`, so the typecheck described an API many releases behind the host.
+- `tests/react-platform.spec.ts` pins the platform, so a downgrade fails the suite.
+
 ## [0.6.2] - 2026-11-26
 
 ### Added
