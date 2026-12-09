@@ -1,0 +1,8 @@
+{
+  "mode": "gated",
+  "checks": [
+    "pnpm build",
+    "pnpm verify",
+    "pnpm test"
+  ]
+}
