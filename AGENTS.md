@@ -56,3 +56,5 @@ pnpm build    # tsc host + tsc client + esbuild bundle (scripts/build-client.mjs
 ## Validation
 
 `pnpm verify` + `pnpm test` green before any success claim. Run `pnpm build` before `pnpm test` on a clean tree: `tests/client-loader-id.spec.ts` and `tests/row-addressing.spec.ts` read `lib/` and fail without it (verified on master, not caused by any recent change). A tunnel feature must be validated live (a real tunnel start/stop + proxy round-trip), not just via unit tests.
+
+- **Auto merge exception:** a merge may proceed without a per merge approval only when the verification loop CLI's `decide` returned `merge` for the current HEAD, with effective mode full, an owner grant for the diff's change class in this repo, every floor passed and CI green. Tags, publishes, releases and merges that deploy to production stay human approved. Every auto merge is recorded in the loop's review queue.
