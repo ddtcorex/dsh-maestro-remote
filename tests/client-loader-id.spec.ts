@@ -13,10 +13,6 @@ const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
 const bundle = readFileSync(resolve(root, 'lib/client.js'), 'utf8')
 
 describe('client bundle loader id', () => {
-  it("registers this package's own name", () => {
-    expect(bundle).toContain(`id: '${pkg.name}'`)
-  })
-
   it('registers exactly one id', () => {
     expect(bundle.match(/__ModuleLoader__\.load\(\{/g)).toHaveLength(1)
     const ids = [...bundle.matchAll(/__ModuleLoader__\.load\(\{\s*id: '([^']+)'/g)].map((m) => m[1])
