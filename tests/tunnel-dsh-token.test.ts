@@ -4,8 +4,8 @@
 // in tunnel.ts), and on DSH 0.2.x neither `ctx.connection` nor
 // `ctx.get('connection')` resolves from a row that did not inject it. The
 // supported way to reach an optional service without deferring apply() is a
-// nested `ctx.inject(['connection'], ...)`. Before the fix the PIN was
-// accepted but the upstream never got a token, so every page answered 401.
+// nested `ctx.inject(['connection'], ...)`. Without it the PIN is accepted but
+// the upstream never gets a token, so every page answers 401.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { createServer } from 'node:http'
 import { mkdtemp, rm } from 'node:fs/promises'

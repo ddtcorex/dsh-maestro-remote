@@ -21,9 +21,9 @@ describe('maestro-remote settings section', () => {
 
   it('leaves the settings-nav glyph to the shell', () => {
     // DSH 0.2.x renders a section row as `button > span.navIcon > svg` through
-    // the settings.section.icon slot, with the gear as fallback. The 0.1.x
-    // marker + ::before mask hid nothing there, so the row painted the injected
-    // M beside the shell's gear. The default gear is the icon now.
+    // the settings.section.icon slot, with the gear as fallback. A custom
+    // nav-icon marker would paint a second glyph beside the shell's gear, so the
+    // default gear is the icon.
     expect(entry).not.toContain('registerSettingsNavIcon')
     expect(entry).not.toContain('settings-nav')
     expect(existsSync(resolve(dirname(fileURLToPath(import.meta.url)), '../src/client/settings-nav-icon.ts'))).toBe(false)

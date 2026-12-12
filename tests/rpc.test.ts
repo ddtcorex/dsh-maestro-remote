@@ -5,13 +5,12 @@ import { join } from 'node:path'
 import { createRpcHandler, RPC_CHANNEL } from '../src/host/rpc.js'
 
 /**
- * These nine endpoints are served by this package's own `maestroTunnel`
+ * These endpoints are served by this package's own `maestroTunnel`
  * service, on this package's channel.
  *
- * The envelope is the point. The stub that used to answer here and its old handlers
- * answered a bare `{ ok: true }` with no `value`, and every client reads
- * `res.value` — so the Settings card rendered an empty form that saved nothing,
- * with no error anywhere.
+ * The envelope is the point. A bare `{ ok: true }` with no `value` is not a
+ * usable answer: every client reads `res.value`, so the Settings card would
+ * render an empty form that saves nothing, with no error anywhere.
  */
 
 let home: string
@@ -100,7 +99,7 @@ describe('PIN endpoints', () => {
 
   it('rotatePin returns the rotated value and notifies once', async () => {
     const { handler, maestroTunnel, notifier } = deps()
-    // The notifier target is the notifier domain, which review used to own.
+    // The notifier target is read from the notifier domain.
     const { set } = await import('../src/host/vendor/store.js')
     await set('notifier', { telegram: { botToken: '123:abc', chatId: '-100' } })
     const res: any = await handler('maestro.rotatePin', {})

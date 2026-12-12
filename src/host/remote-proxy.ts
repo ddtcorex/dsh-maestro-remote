@@ -261,7 +261,7 @@ export function injectPolyfill(html: string): string {
   if (!injected.includes('data-maestro-loopback-transport')) injected = injected.replace(/<head[^>]*>/i, (m) => `${m}${LOOPBACK_TRANSPORT_MARKER}`)
   if (!injected.includes('data-maestro-title')) injected = injected.replace(/<head[^>]*>/i, (m) => `${m}${TITLE_MARKER}`)
   if (!injected.includes('data-maestro-favicon')) injected = injected.replace(/<head[^>]*>/i, (m) => `${m}${FAVICON_LINKS.replace('<link', '<link data-maestro-favicon="1"')}`)
-  // Unify browser tab title to Maestro (was DeepSeek Harness)
+  // Unify the browser tab title to Maestro
   if (/<title[^>]*>.*?<\/title>/i.test(injected)) {
     injected = injected.replace(/<title[^>]*>.*?<\/title>/i, '<title>Maestro</title>')
   } else {
@@ -773,9 +773,8 @@ export function createRemoteProxy(options: RemoteProxyOptions): Promise<RemotePr
     const params = new URLSearchParams(await collectBody(req))
     const submitted = params.get('pin') ?? params.get('token') ?? ''
     // Login must pick the PIN with the SAME predicate the gate uses, or the two
-    // can disagree — the defect this handler used to have (a non-public host was
-    // gated on the LAN PIN while login only ever accepted the public one, so no
-    // cookie could satisfy the gate).
+    // can disagree: a non-public host gated on the LAN PIN while login accepts
+    // only the public one leaves no cookie that satisfies the gate.
     if (loopbackTrusted(trustLoopback, req.socket.remoteAddress)) {
       // Nothing to authenticate on a locally trusted listener.
       res.writeHead(302, { location: '/', 'cache-control': 'no-store' })
@@ -1153,8 +1152,8 @@ async function compressIfEligible(
       // GitLab webhooks hit the public tunnel hostname without a PIN cookie.
       // They are authenticated separately via X-Gitlab-Token in
       // maestro-review-webhook, so exempt the exact known webhook paths before
-      // the PIN gate — everything else stays PIN-protected (minimal fix for
-      // overly broad /hooks/ prefix that would expose any future hook).
+      // the PIN gate. Everything else stays PIN-protected, so an exact path
+      // match is used instead of a /hooks/ prefix that would expose future hooks.
       if (req.url !== undefined) {
         try {
           const pathname = new URL(req.url, 'http://proxy').pathname
