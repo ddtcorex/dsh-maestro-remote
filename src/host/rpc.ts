@@ -1,10 +1,9 @@
 /**
  * Loopback RPC for the tunnel, proxy and PIN, on this package's own channel.
  *
- * These nine are served here, on this package's own channel, by the
- * `maestroTunnel` service this package provides. Endpoint strings stayed as
- * they were when the endpoints moved, so a client that already knows
- * `maestro.rotatePin` needs no change beyond its channel.
+ * These endpoints are served by the `maestroTunnel` service this package
+ * provides. Endpoint strings are the stable `maestro.*` names, for example
+ * `maestro.rotatePin`.
  *
  * Every answer uses the `RpcResult` envelope. A bare `{ ok: true }` is not a
  * usable success: clients read `res.value`, so it answers every field with
@@ -48,7 +47,7 @@ export interface RpcDeps {
 }
 
 /**
- * The nine tunnel, proxy and PIN keys remote owns, and nothing else.
+ * The tunnel, proxy and PIN keys remote owns, and nothing else.
  *
  * Every one of them lives in the SAME `tunnel` domain, so the set is a
  * whitelist of key names rather than a flat-to-dotted map. Review's version
@@ -59,10 +58,9 @@ export interface RpcDeps {
  * reads. Four of them have a different flat alias in the store's key map —
  * `tunnelHostname`→`tunnel.hostname`, `tunnelId`→`tunnel.id`,
  * `tunnelMode`→`tunnel.mode`, `tunnelCredentialsFile`→`tunnel.credentialsFile`
- * — and this set used to list the ALIASES. A client therefore could not send the
- * key `getConfig` just handed it, and a client that did send the alias stored
- * `domains.tunnel.tunnelHostname`, which nothing reads back: the Public hostname
- * field rendered empty while the tunnel served a hostname the whole time.
+ * — and the set lists the nested names, not the aliases. An alias would be
+ * stored as `domains.tunnel.tunnelHostname`, which nothing reads back, so the
+ * Public hostname field would render empty while the tunnel served a hostname.
  *
  * `lanPort` and `lanHost` stay out on purpose — see below.
  */

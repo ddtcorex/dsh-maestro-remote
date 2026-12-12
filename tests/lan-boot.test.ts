@@ -73,8 +73,9 @@ describe('maestroTunnel public listener classification', () => {
     const { tunnel, teardown } = await boot({ proxyPort: 0, tunnelHostname: 'dsh.example.com' })
     try {
       const port = tunnel.proxyStatus().port as number
-      // Before the fix this fell into the LAN class, which is unauthenticated
-      // when no LAN PIN is configured — one header bypassed the public PIN.
+      // A forged private Host must not fall into the LAN class, which is
+      // unauthenticated when no LAN PIN is configured: one header would bypass
+      // the public PIN.
       const res = await getWithHost(port, '127.0.0.1')
       expect(res.status).toBe(200)
       expect(res.body).toContain('maestro-login-card')
@@ -172,7 +173,7 @@ describe('maestroTunnel LAN proxy listener', () => {
   it('fail-closes the half-deploy: webserver off :3080 with no lanPort surfaces a deployment error', async () => {
     // makeCtx webPort defaults to 1 (never the canonical 3080): the exact
     // 2026-09-02 shape where the profile moved the webserver away but the
-    // LAN proxy was never enabled — previously :3080 silently went dead.
+    // LAN proxy was never enabled, so :3080 would silently go dead.
     const { ctx, tunnel, teardown } = await boot({})
     try {
       const status = tunnel.proxyStatus()

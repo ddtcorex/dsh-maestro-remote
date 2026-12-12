@@ -85,9 +85,9 @@ describe('TunnelSettings', () => {
     render(<TunnelSettings rpcCall={rpc()} />)
 
     // `maestro.getConfig` answers the raw NESTED domain, whose key is
-    // `hostname`. The section read the flat alias `tunnelHostname`, which is
-    // what `readFlat` maps ONTO `tunnel.hostname` — so the field rendered empty
-    // against a tunnel that was serving a hostname the whole time.
+    // `hostname`. Reading the flat alias `tunnelHostname` (which `readFlat`
+    // maps ONTO `tunnel.hostname`) would render the field empty against a tunnel
+    // that is serving a hostname.
     await waitFor(() => {
       expect((screen.getByLabelText('Public hostname') as HTMLInputElement).value).toBe('tunnel.example.com')
     })

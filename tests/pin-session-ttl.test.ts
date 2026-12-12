@@ -142,8 +142,8 @@ describe('login cookie lifetime', () => {
   })
 
   it('still authorizes the request when the whole Set-Cookie value is replayed as a cookie header', async () => {
-    // Regression pin: the login cookie now carries extra attributes, and the LAN
-    // listener's own test replays the raw Set-Cookie string as the request Cookie.
+    // The login cookie carries extra attributes, and the LAN listener's own
+    // test replays the raw Set-Cookie string as the request Cookie.
     await withProxy(async () => 24, async (port) => {
       const cookie = await login(port, 'public.example.com', '12345678')
       const after = await fetch(`http://127.0.0.1:${port}/`, { headers: { host: 'public.example.com', cookie } })

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 /**
- * Guards the DSH peer contract (spec docs/specs/2026-09-23-dsh-maestro-peer-compat-design.md).
+ * Guards the DSH peer contract.
  *
  * DSH 0.1.7-rc.1 denies any profile row whose `@deepseek-ai/dsh*` peer cannot be satisfied
  * by the running runtime, evaluated with `includePrerelease: true`. An exact pin therefore
