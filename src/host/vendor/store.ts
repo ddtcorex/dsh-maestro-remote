@@ -1,4 +1,4 @@
-// vendored from dsh-maestro-core store, sha256:ca062c527bb30c030c086751be275ee379071f33691568ff7d0eae4372012829
+// vendored from dsh-maestro-core store, sha256:cdde17e2643bb0080abc00dced853474966d38d1d730e2362a741d68ed426192
 import { homedir } from 'node:os'
 import { randomBytes } from 'node:crypto'
 import { dirname, join } from 'node:path'
@@ -436,21 +436,10 @@ export function definedDomains(): string[] {
 }
 
 // ---------------------------------------------------------------------------
-// flat-key adapter map (live: remote/review/supervisor read through readFlat)
+// flat-key adapter map (live: remote and supervisor read through readFlat)
 // ---------------------------------------------------------------------------
 
 export const DOMAIN_KEY_MAP: Record<string, string> = {
-  gitlabBaseUrl: 'gitlab.baseUrl',
-  gitlabToken: 'gitlab.token',
-  botUsername: 'gitlab.botUsername',
-  webhookSecret: 'gitlab.webhookSecret',
-  webhookPort: 'gitlab.webhookPort',
-  projectMappings: 'gitlab.projectMappings',
-  autoRereviewOnPush: 'gitlab.autoRereviewOnPush',
-  autoReviewOnAssign: 'gitlab.autoReviewOnAssign',
-  reviewModel: 'review.model',
-  agentTimeoutMs: 'review.agentTimeoutMs',
-  reviewSessionRetentionDays: 'review.sessionRetentionDays',
   tunnelHostname: 'tunnel.hostname',
   tunnelCredentialsFile: 'tunnel.credentialsFile',
   tunnelId: 'tunnel.id',
@@ -465,7 +454,6 @@ export const DOMAIN_KEY_MAP: Record<string, string> = {
   pinSessionTtlHours: 'tunnel.pinSessionTtlHours',
   telegramBotToken: 'notifier.telegram.botToken',
   telegramChatId: 'notifier.telegram.chatId',
-  telegramReviewNotifications: 'notifier.policy.reviewNotifications',
 }
 
 /** Machine runtime state — never settings; owning adapters persist these in their own sidecar. */

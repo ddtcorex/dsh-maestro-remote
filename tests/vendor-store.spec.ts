@@ -39,7 +39,7 @@ const script = join(root, 'scripts/vendor-store.mjs')
  * no regenerated file is exactly the regression this gate exists to catch, and
  * it fails the `is sealed by a header hash` case rather than passing quietly.
  */
-const UPSTREAM_STORE_SHA256 = 'ca062c527bb30c030c086751be275ee379071f33691568ff7d0eae4372012829'
+const UPSTREAM_STORE_SHA256 = 'cdde17e2643bb0080abc00dced853474966d38d1d730e2362a741d68ed426192'
 
 async function loadScript() {
   return (await import(/* @vite-ignore */ script) as {

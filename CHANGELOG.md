@@ -12,6 +12,8 @@
 - The PIN gate no longer exempts `/hooks/gitlab-mr`, `/hooks/gitlab-mr/trigger` or the
   supervisor resume RPC: the review webhook receiver and core auto-resume are retired, so those
   paths had no handler. The `gateExemptPathPrefixes` proxy option is gone with them.
+- The vendored settings store no longer maps the review service's flat keys (re-vendored from
+  dsh-maestro-core).
 
 ## [0.6.3] - 2026-11-29
 
