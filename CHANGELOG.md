@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- Admit DSH 0.3.x in the dsh peer ranges; type-check against 0.3.0-rc.1.
+
 ## [0.6.3] - 2026-11-29
 
 ### Changed
