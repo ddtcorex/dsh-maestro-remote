@@ -57,26 +57,24 @@ describe('local/LAN gate mechanics', () => {
     }
   })
 
-  it('gateExemptPathPrefixes bypasses the PIN gate on this listener', async () => {
+  it.each(['/hooks/gitlab-mr', '/hooks/gitlab-mr/trigger'])('%s is PIN-gated: the review webhook receiver is retired', async (path) => {
     const upstream = await upstreamServer()
     const proxy = await createRemoteProxy({
       port: 0,
       host: '127.0.0.1',
       upstream: { host: '127.0.0.1', port: upstream.port },
       auth: { isPublic: () => false, getPin: async () => '12345678', getLanPin: async () => '12345678' },
-      gateExemptPathPrefixes: ['/dsh-maestro-supervisor-resume'],
     })
     try {
-      const res = await get(proxy.port, '/dsh-maestro-supervisor-resume/resume', { host: 'lan.example.com', 'content-type': 'application/json' })
-      expect(res.status).toBe(200) // no PIN cookie, still proxied
-      expect(res.body).toBe('ok')
+      const res = await get(proxy.port, path, { host: 'lan.example.com' })
+      expect(res.status).toBe(401)
     } finally {
       await proxy.close()
       upstream.server.close()
     }
   })
 
-  it('without the exemption the same RPC path is 401 without a cookie', async () => {
+  it('the retired supervisor resume RPC path is 401 without a cookie', async () => {
     const upstream = await upstreamServer()
     const proxy = await createRemoteProxy({
       port: 0,

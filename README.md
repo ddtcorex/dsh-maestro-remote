@@ -11,9 +11,9 @@ and `maestro-patch` (the zero-fork patch shim absorbed from `dsh-maestro-patch`)
 ## What it provides
 
 - **Tunnel lifecycle** (`maestroTunnel` service): start/stop/status of a cloudflared
-  quick tunnel or a named tunnel with a single ingress to the PIN-gated remote proxy, which
-  exempts `/hooks/gitlab-mr` and `/hooks/gitlab-mr/trigger` from the PIN so GitLab can post
-  webhooks; auto-restore of a previously running named tunnel on boot.
+  quick tunnel or a named tunnel with a single ingress to the PIN-gated remote proxy (only the
+  PWA manifest is served without the PIN); auto-restore of a previously running named tunnel
+  on boot.
 - **Remote proxy**: request handler for the tunnel target with PIN auth
   (constant-time comparison), reloadable config.
 - **cloudflared fetcher**: resolves the binary from PATH or installs it into a cache dir.
