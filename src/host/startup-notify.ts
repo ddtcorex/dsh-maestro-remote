@@ -49,8 +49,8 @@ function startupText({ pin, tunnel }: {
 export function scheduleStartupNotification(dependencies: StartupNotifyDependencies): void {
   void dependencies.initialReady().then(async () => {
     // Dedupe across fiber reloads in the same process: Cordis may re-apply
-    // maestro-tunnel multiple times during a crash loop (e.g. EADDRINUSE on
-    // review webhook). Without this guard each reload schedules another .then
+    // maestro-tunnel multiple times during a crash loop (e.g. EADDRINUSE).
+    // Without this guard each reload schedules another .then
     // that fires after its own initialReady resolves, producing N duplicate
     // Telegram messages for N reloads. Use a process-global flag so all
     // fibers in this Node process share the same sentinel.

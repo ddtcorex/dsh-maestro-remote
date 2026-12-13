@@ -351,13 +351,6 @@ export interface RemoteProxyOptions {
    */
   getDshToken?: () => Promise<string | undefined>
   /**
-   * Exact pathname prefixes that bypass the PIN gate on this listener, in
-   * addition to the shared static exemptions (manifest, review webhooks).
-   * Wire loopback-only RPC channels here on the local/LAN listener only —
-   * never on the public listener, which must stay fully PIN-gated.
-   */
-  gateExemptPathPrefixes?: string[]
-  /**
    * Token-handshake guard (spec D7): Safari drops a `Set-Cookie` carried by a
    * 3xx from a bare http origin, which turns the launch-token exchange into an
    * endless loop. After this many handshakes from one client identity inside the
@@ -1148,28 +1141,6 @@ async function compressIfEligible(
           proxyRequest(req, res)
         }
         return
-      }
-      // GitLab webhooks hit the public tunnel hostname without a PIN cookie.
-      // They are authenticated separately via X-Gitlab-Token in
-      // maestro-review-webhook, so exempt the exact known webhook paths before
-      // the PIN gate. Everything else stays PIN-protected, so an exact path
-      // match is used instead of a /hooks/ prefix that would expose future hooks.
-      if (req.url !== undefined) {
-        try {
-          const pathname = new URL(req.url, 'http://proxy').pathname
-          if (pathname === '/hooks/gitlab-mr' || pathname === '/hooks/gitlab-mr/trigger') {
-            proxyRequest(req, res)
-            return
-          }
-        } catch {
-          // Malformed URL — fall through to PIN gate (will be 401/500, not crash)
-        }
-      }
-      for (const prefix of options.gateExemptPathPrefixes ?? []) {
-        if (req.url !== undefined && req.url.startsWith(prefix)) {
-          proxyRequest(req, res)
-          return
-        }
       }
       if (!(await authorized(req))) {
         const wantsHtml = String(req.headers.accept ?? '').includes('text/html') || req.url === '/'

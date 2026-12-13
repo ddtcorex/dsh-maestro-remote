@@ -1,10 +1,17 @@
 # Changelog
 
+
 ## [Unreleased]
 
 ### Changed
 
 - Admit DSH 0.3.x in the dsh peer ranges; type-check against 0.3.0-rc.1.
+
+### Removed
+
+- The PIN gate no longer exempts `/hooks/gitlab-mr`, `/hooks/gitlab-mr/trigger` or the
+  supervisor resume RPC: the review webhook receiver and core auto-resume are retired, so those
+  paths had no handler. The `gateExemptPathPrefixes` proxy option is gone with them.
 
 ## [0.6.3] - 2026-11-29
 

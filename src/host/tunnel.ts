@@ -506,7 +506,6 @@ export function apply(ctx: Context): void {
             ...(bootConfig.lanPinEnabled === true ? { getLanPin: () => readLanPin() } : {}),
           },
           getDshToken: readDshToken,
-          gateExemptPathPrefixes: ['/dsh-maestro-supervisor-resume'],
           // This listener is the local/LAN entry: a browser on this machine is
           // the owner and must not need the LAN PIN. Other devices still do.
           // Never set this on the public listener (cloudflared is loopback too).
