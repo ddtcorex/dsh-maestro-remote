@@ -140,10 +140,10 @@ describe('PIN endpoints', () => {
     expect(res.value).toEqual({ enabled: true, pin: '55556666' })
   })
 
-  it('lanPin.setEnabled persists the gate, reloads the proxy and reports requiresRestart', async () => {
+  it('lanPin.setEnabled persists the gate and reloads the proxy', async () => {
     const { handler, maestroTunnel } = deps()
     const res: any = await handler('maestro.lanPin.setEnabled', { enabled: true })
-    expect(res.value).toMatchObject({ enabled: true, requiresRestart: true })
+    expect(res.value).toEqual({ enabled: true })
     expect(maestroTunnel.reloadConfig).toHaveBeenCalled()
   })
 })

@@ -267,16 +267,12 @@ declare module '@deepseek-ai/cordis' {
 }
 
 export const name = 'maestro-tunnel'
-// Deliberately NOT injecting 'connection' here even though readToken() below
-// reads it: declaring it forces Cordis to defer this plugin's apply() until
-// the connection service is ready, which shifted maestro-tunnel's load order
-// relative to the optional maestro-notifier service and made the startup
-// Telegram notification stop firing at all (regression found live 2026-08-28
-// -- tunnel/proxy still worked, so apply() wasn't stuck, but scheduleStart-
-// upNotification's lazy `ctx.get('maestroNotifier')` came up empty). Read
-// ctx.connection opportunistically instead; see the bounded retry in
-// readToken() for the actual race fix. The service itself is reached through a
-// nested ctx.inject(["connection"]) in apply(), which does not defer apply().
+// Deliberately NOT injecting 'connection' here: declaring it forces Cordis to
+// defer this plugin's apply() until the connection service is ready, which
+// shifted maestro-tunnel's load order relative to the optional
+// maestro-notifier service and made the startup Telegram notification stop
+// firing. The service is reached through a nested ctx.inject(["connection"])
+// in apply(), which does not defer apply().
 export const inject = ['webServer']
 
 /**
@@ -297,10 +293,8 @@ export function apply(ctx: Context): void {
   // Refreshed whenever config is loaded so the PIN gate classifies hosts by
   // the hostname the tunnel actually uses.
   let proxyPort = 3081
-  // `connection` reached through a nested inject: on DSH 0.2.x neither
-  // `ctx.connection` nor `ctx.get('connection')` resolves from this row (it
-  // cannot inject it, see the note above `inject`), and a nested inject does
-  // not defer apply() the way a row-level one does.
+  // `connection` reached through a nested inject so it does not defer apply()
+  // the way a row-level inject does (see the note above `inject`).
   type ConnectionLike = { authenticatedUrl?: (url: string) => string }
   let connectionService: ConnectionLike | undefined
   ;(ctx as any).inject?.(['connection'], (connCtx: any) => {
@@ -598,7 +592,6 @@ export function apply(ctx: Context): void {
         // already have installed a newer attempt.
         if (startAbort === abort) startAbort = undefined
       }
-      if (startAbort === abort) startAbort = undefined
       return status
     })()
     starting = attempt

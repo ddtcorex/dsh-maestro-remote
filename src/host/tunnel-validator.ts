@@ -8,13 +8,10 @@ const bad = (error: string): { ok: false; error: string } => ({ ok: false, error
 /**
  * Schema for the `tunnel` domain, which this plugin owns in the shared store.
  *
- * The store accepts a write to an unregistered domain as-is, by design, and
- * this plugin registered no validator. So the only checks that ever ran were
- * the ones in `rpc.ts`'s `saveTunnelConfig`, and they ran on ONE path: a client
- * posting settings. `maestro.lanPin.setEnabled` writes the domain directly
- * (correctly — `lanPinEnabled` is deliberately not savable from the Settings
- * card, which is why it is not in `SAVABLE`), and the tunnel-profile applier
- * rewrites the whole domain after every harness sync. Neither was checked.
+ * `maestro.lanPin.setEnabled` writes the domain directly (correctly —
+ * `lanPinEnabled` is deliberately not savable from the Settings card, which is
+ * why it is not in `SAVABLE`), and the tunnel-profile applier rewrites the
+ * whole domain after every harness sync, so both paths need a validator.
  *
  * `defineDomain` receives the domain as it will be AFTER the patch is merged,
  * so every key is optional here and an absent key is never an error — only a

@@ -2,7 +2,7 @@
 
 Remote access plugin for the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness):
 a Cloudflare tunnel (quick or named) plus a LAN remote proxy so a DSH session can be reached
-from outside the machine, gated by a second PIN with QR provisioning.
+from outside the machine, gated by a second PIN (PIN-only).
 
 Part of the Maestro Harness suite (`dsh-maestro-*`). Three Cordis patch rows:
 `dsh-maestro-remote-rpc` (loopback RPC), `dsh-maestro-tunnel` (the tunnel and LAN proxy provider)

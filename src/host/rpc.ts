@@ -50,9 +50,7 @@ export interface RpcDeps {
  * The tunnel, proxy and PIN keys remote owns, and nothing else.
  *
  * Every one of them lives in the SAME `tunnel` domain, so the set is a
- * whitelist of key names rather than a flat-to-dotted map. Review's version
- * needed the dotted map because it wrote three domains at once; writing
- * `domains.tunnel.tunnel.*` is what mapping them here would produce.
+ * whitelist of key names rather than a flat-to-dotted map.
  *
  * The names are the NESTED ones `maestro.getConfig` answers and the tunnel
  * reads. Four of them have a different flat alias in the store's key map —
@@ -152,10 +150,7 @@ export function createRpcHandler(deps: RpcDeps): (endpoint: string, payload: unk
           // The proxy reads lanPinEnabled at boot; a reload applies the new
           // gate without waiting for a harness restart.
           await tunnel.reloadConfig()
-          // The gate lives in the proxy listener, not in the settings store, so
-          // a client cannot infer "live" from a successful write. Say so
-          // explicitly instead of letting the card imply the gate is in force.
-          return ok({ enabled, requiresRestart: true })
+          return ok({ enabled })
         }
         case 'maestro.lanPin.rotate':
           return ok({ pin: await tunnel.rotateLanPin() })

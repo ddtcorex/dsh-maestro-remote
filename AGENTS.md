@@ -15,7 +15,6 @@ Part of the Maestro Harness suite. Host half + client half (settings/slot UI).
 - `src/host/index.ts`: host `apply()`: wires tunnel + proxy + RPC (no tools).
 - `src/host/tunnel.ts` — cloudflared tunnel lifecycle (start/stop/status, reversible via `ctx.effect`).
 - `src/host/remote-proxy.ts` — the remote proxy handler.
-- `src/host/cloudflared-fetch.ts` — fetches/installs the `cloudflared` binary.
 - `src/host/startup-notify.ts` — schedules the protected "DSH web is ready" update via the optional
   `maestroNotifier` service (published by `@ddtcorex/dsh-maestro-notifier`); transport only — the
   message text stays here, delivery goes through the pluggable provider registry.
@@ -26,7 +25,7 @@ Part of the Maestro Harness suite. Host half + client half (settings/slot UI).
 - `src/host/access-log.ts`: size-rotated diagnostic access log of the remote proxy under `~/.dsh/dsh-maestro-remote/logs/`.
 - `src/host/tunnel-watchdog.ts`: backoff retry policy that keeps restarting the tunnel while `lastTunnelRunning` is set.
 - `src/host/serialized-writes.ts`: serializes the `lastTunnelRunning` writes so `start()` and `stop()` cannot interleave.
-- `src/host/patch/` and `src/client/patch/`: the `maestro-patch` row (viewport, apple-touch-icon, connection loopback, welcome), absorbed from `dsh-maestro-patch`. It stays its own row so the patches work with the tunnel off.
+- `src/host/patch/` and `src/client/patch/`: the `maestro-patch` row (viewport, apple-touch-icon, connection loopback), absorbed from `dsh-maestro-patch`. It stays its own row so the patches work with the tunnel off.
 - `src/client/index.tsx` + `src/client/remote/`: the `maestro-remote` settings section (id `maestro-remote`, order 31): Tunnel and LAN.
 - `src/host/augment.d.ts` — local structural types (do NOT import from `deepseek-harness`).
 - `tests/remote.test.ts` + `tests/startup-notify.test.ts` — vitest suites.
