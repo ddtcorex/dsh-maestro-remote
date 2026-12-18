@@ -1,11 +1,11 @@
 # Contributing to dsh-maestro-remote
 
-Thank you for contributing to **dsh-maestro-remote** (`@ddtcorex/dsh-maestro-remote`) — remote access plugin for DeepSeek Harness: a Cloudflare tunnel (quick or named) plus a LAN remote proxy so a DSH session can be reached from outside the machine, gated by a second PIN with QR provisioning.
+Thank you for contributing to **dsh-maestro-remote** (`@ddtcorex/dsh-maestro-remote`) — remote access plugin for DeepSeek Harness: a Cloudflare tunnel (quick or named) plus a LAN remote proxy so a DSH session can be reached from outside the machine, gated by a second PIN.
 
 ## Getting Started
 
 1. **Fork and clone** `github.com/ddtcorex/dsh-maestro-remote`.
-2. Install dependencies (requires Node.js 22+, pnpm 11+):
+2. Install dependencies (requires Node.js `^24.22.3 || >=26.13.1`, pnpm 11+):
 
    ```bash
    pnpm install

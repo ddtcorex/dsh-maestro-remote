@@ -19,18 +19,15 @@
  * alone would reintroduce the `unknown tool ""` failure.
  * `tests/patch/assembler-patch.test.ts` pins it with the captured stream shape.
  *
- * The runtime class is reached through three resolution paths, first hit
- * wins: the package name from the running dsh entry's require graph (packaged
- * runtime, where a `link:` plugin cannot see the runtime's node_modules), the
- * package name via this plugin's own require graph, and the source
- * `src/assembler.ts` under the harness workspace (source launch via tsx). Each
- * yields the module instance the agent loop uses: `require(esm)` shares the
- * ESM loader cache, and tsx loads the same `.ts` file.
+ * The runtime class is reached through two resolution paths, first hit wins:
+ * the package name from the running dsh entry's require graph (packaged
+ * runtime, where a `link:` plugin cannot see the runtime's node_modules), and
+ * the package name via this plugin's own require graph. Each yields the module
+ * instance the agent loop uses: `require(esm)` shares the ESM loader cache.
  */
 
 import { realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { join } from 'node:path'
 
 type AssemblerLike = { prototype: Record<string, unknown> }
 
@@ -101,18 +98,16 @@ export function applyAssemblerRestore(BlockAssemblerLike: AssemblerLike): () => 
 /** A resolved runtime class plus the resolution path that produced it. */
 export interface LocatedAssembler {
   cls: AssemblerLike
-  via: 'packaged runtime' | 'plugin require graph' | 'source checkout'
+  via: 'packaged runtime' | 'plugin require graph'
 }
 
 /**
- * Locate the runtime `BlockAssembler` class across the packaged-runtime,
- * package-name and source-launch resolution paths.
- * @param where - the running dsh entry (default `process.argv[1]`) and the cwd
- *   the source paths are searched under (default `process.cwd()`).
+ * Locate the runtime `BlockAssembler` class across the packaged-runtime and
+ * package-name resolution paths.
+ * @param where - the running dsh entry (default `process.argv[1]`).
  * @returns the class and its resolution path, or undefined when none resolves.
  */
-export function locateAssembler(where: { entry?: string; cwd?: string } = {}): LocatedAssembler | undefined {
-  const cwd = where.cwd ?? process.cwd()
+export function locateAssembler(where: { entry?: string } = {}): LocatedAssembler | undefined {
   const loaders: Array<[LocatedAssembler['via'], () => unknown]> = []
 
   // Packaged runtime: `bin/dsh` links to `<pkg>/lib/bin.js`, and dsh-llm sits in
@@ -129,10 +124,6 @@ export function locateAssembler(where: { entry?: string; cwd?: string } = {}): L
   const req = createRequire(import.meta.url)
   // Installed package through this plugin's require graph (published installs).
   loaders.push(['plugin require graph', () => req('@deepseek-ai/dsh-llm')])
-  // Source launch via tsx (cwd == <harness> or its workspace parent).
-  for (const prefix of ['', 'deepseek-harness']) {
-    loaders.push(['source checkout', () => req(join(cwd, prefix, 'packages/llm/llm/src/assembler.ts'))])
-  }
 
   for (const [via, load] of loaders) {
     try {
@@ -151,7 +142,7 @@ export function locateAssembler(where: { entry?: string; cwd?: string } = {}): L
  * Locate the runtime `BlockAssembler` class (see {@link locateAssembler}).
  * @returns the resolved class, or undefined when no copy resolves.
  */
-export function resolveAssemblerClass(where: { entry?: string; cwd?: string } = {}): AssemblerLike | undefined {
+export function resolveAssemblerClass(where: { entry?: string } = {}): AssemblerLike | undefined {
   return locateAssembler(where)?.cls
 }
 
@@ -177,8 +168,8 @@ function isDegenerateToolCall(block: { type: string; name?: string; id?: unknown
 export function patchAssembler(
   ctx: { effect: (fn: () => unknown, label?: string) => unknown },
   opts: {
-    where?: { entry?: string; cwd?: string }
-    resolve?: (where?: { entry?: string; cwd?: string }) => LocatedAssembler | undefined
+    where?: { entry?: string }
+    resolve?: (where?: { entry?: string }) => LocatedAssembler | undefined
     log?: (line: string) => void
   } = {},
 ): unknown {

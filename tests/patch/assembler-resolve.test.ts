@@ -31,13 +31,13 @@ function fakeRuntime(marker: string): { root: string; entry: string; bin: string
 describe('resolveAssemblerClass', () => {
   it('resolves the class from the running packaged entry', () => {
     const rt = fakeRuntime('packaged')
-    const cls = resolveAssemblerClass({ entry: rt.entry, cwd: '/nonexistent' }) as unknown as { marker?: string }
+    const cls = resolveAssemblerClass({ entry: rt.entry }) as unknown as { marker?: string }
     expect(cls?.marker).toBe('packaged')
   })
 
   it('follows the installed bin symlink to the runtime package', () => {
     const rt = fakeRuntime('via-bin')
-    const cls = resolveAssemblerClass({ entry: rt.bin, cwd: '/nonexistent' }) as unknown as { marker?: string }
+    const cls = resolveAssemblerClass({ entry: rt.bin }) as unknown as { marker?: string }
     expect(cls?.marker).toBe('via-bin')
   })
 
@@ -45,7 +45,7 @@ describe('resolveAssemblerClass', () => {
     const rt = fakeRuntime('should-not-load')
     const ts = join(rt.root, 'lib/bin.ts')
     writeFileSync(ts, '')
-    const cls = resolveAssemblerClass({ entry: ts, cwd: '/nonexistent' }) as unknown as { marker?: string } | undefined
+    const cls = resolveAssemblerClass({ entry: ts }) as unknown as { marker?: string } | undefined
     expect(cls?.marker).not.toBe('should-not-load')
   })
 })
@@ -57,7 +57,7 @@ describe('patchAssembler', () => {
     const lines: string[] = []
     const disposers: Array<() => void> = []
     patchAssembler({ effect: (fn: () => unknown) => { const d = fn(); if (typeof d === 'function') disposers.push(d as () => void) } }, {
-      where: { entry: rt.entry, cwd: '/nonexistent' },
+      where: { entry: rt.entry },
       log: (line: string) => lines.push(line),
     })
     disposers.forEach(d => d())
@@ -68,7 +68,7 @@ describe('patchAssembler', () => {
     const { patchAssembler } = await import('../../src/host/patch/patches/assembler.js')
     const lines: string[] = []
     patchAssembler({ effect: (fn: () => unknown) => fn() }, {
-      where: { entry: '/nonexistent/bin.ts', cwd: '/nonexistent' },
+      where: { entry: '/nonexistent/bin.ts' },
       resolve: () => undefined,
       log: (line: string) => lines.push(line),
     })

@@ -6,7 +6,6 @@ import type { Context } from '@deepseek-ai/cordis'
 import { loadUserConfig, saveUserConfig } from './config-store.js'
 import { readPin, readLanPin, rotatePin, rotateLanPin } from './pin-store.js'
 import { createRemoteProxy, lanUrls, policyHost, resolvePinSessionTtlHours, type RemoteProxyHandle } from './remote-proxy.js'
-import { resolveCloudflared } from './cloudflared-fetch.js'
 import { scheduleStartupNotification } from './startup-notify.js'
 import { createTunnelWatchdog } from './tunnel-watchdog.js'
 import { createSerializedWriter } from './serialized-writes.js'
@@ -23,7 +22,7 @@ export interface QuickTunnelHandle {
   url: string
   kill: () => void
   /** Register a callback fired when the cloudflared process exits; returns an unsubscriber. */
-  onExit?: (callback: (code: number | null) => void) => () => void
+  onExit?: (callback: (code: number | null, spawnError?: Error) => void) => () => void
   /** Output collected from the child, for a first-meaningful-line error message. */
   output?: () => string
 }
@@ -31,45 +30,21 @@ export interface QuickTunnelHandle {
 export interface StartQuickTunnelOptions {
   port: number
   timeoutMs?: number
-  /** `$DSH_HOME` for the persistent cloudflared binary cache. */
-  home?: string
+  command?: string
   signal?: AbortSignal
-  onPhase?: (phase: 'downloading' | 'starting' | 'registering' | 'ready') => void
-  /** Test seams for the cloudflared resolver. */
-  internals?: {
-    commandOnPath?: () => boolean
-    fetch?: typeof fetch
-  }
+  onPhase?: (phase: 'starting' | 'registering' | 'ready') => void
 }
 
 /**
  * Spawn a Cloudflare quick tunnel; resolves once cloudflared prints its
- * assigned URL. The binary comes from resolveCloudflared, so machines without
- * a PATH installation download it through the mirror chain into the plugin's
- * persistent cache. `--protocol http2` keeps the tunnel on TCP 443 — many
- * networks block the default QUIC transport's UDP 7844 (Cloudflare error 1033).
+ * assigned URL. Requires `cloudflared` on PATH. `--protocol http2` keeps the
+ * tunnel on TCP 443 — many networks block the default QUIC transport's UDP
+ * 7844 (Cloudflare error 1033).
  */
-export function startQuickTunnel({ port, timeoutMs = 30_000, home, signal, onPhase, internals }: StartQuickTunnelOptions): Promise<QuickTunnelHandle> {
-  return new Promise(async (resolvePromise, rejectPromise) => {
-    let bin: string
-    try {
-      bin = await resolveCloudflared({
-        ...(home !== undefined ? { home } : {}),
-        ...(signal !== undefined ? { signal } : {}),
-        ...(onPhase !== undefined ? { onPhase: (phase: 'downloading') => onPhase(phase) } : {}),
-        ...(internals !== undefined
-          ? { internals: {
-              ...(internals.commandOnPath !== undefined ? { commandOnPath: internals.commandOnPath } : {}),
-              ...(internals.fetch !== undefined ? { fetch: internals.fetch } : {}),
-            } }
-          : {}),
-      })
-    } catch (err) {
-      rejectPromise(err instanceof Error ? err : new Error(String(err)))
-      return
-    }
+export function startQuickTunnel({ port, timeoutMs = 30_000, command = 'cloudflared', signal, onPhase }: StartQuickTunnelOptions): Promise<QuickTunnelHandle> {
+  return new Promise((resolvePromise, rejectPromise) => {
     onPhase?.('starting')
-    const child = spawn(bin, ['tunnel', '--url', `http://127.0.0.1:${port}`, '--protocol', 'http2', '--no-autoupdate'], { stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(command, ['tunnel', '--url', `http://127.0.0.1:${port}`, '--protocol', 'http2', '--no-autoupdate'], { stdio: ['ignore', 'pipe', 'pipe'] })
     onPhase?.('registering')
     let buf = ''
     const timer = setTimeout(() => {
@@ -93,7 +68,8 @@ export function startQuickTunnel({ port, timeoutMs = 30_000, home, signal, onPha
     }
     const onError = (err: Error): void => {
       cleanup()
-      rejectPromise(new Error(`cloudflared failed to start: ${err.message}`))
+      const code = (err as { code?: string }).code
+      rejectPromise(new Error(code === 'ENOENT' ? MISSING_CLOUDFLARED_MESSAGE : `cloudflared failed to start: ${err.message}`))
     }
     function cleanup(): void {
       clearTimeout(timer)
@@ -117,11 +93,16 @@ export function startQuickTunnel({ port, timeoutMs = 30_000, home, signal, onPha
 }
 
 /** Fan child-exit events out to registered listeners. */
-function makeOnExit(child: ChildProcess): (callback: (code: number | null) => void) => () => void {
-  const listeners = new Set<(code: number | null) => void>()
-  child.on('exit', (code) => {
-    for (const listener of listeners) listener(code)
-  })
+function makeOnExit(child: ChildProcess): (callback: (code: number | null, spawnError?: Error) => void) => () => void {
+  const listeners = new Set<(code: number | null, spawnError?: Error) => void>()
+  let settled = false
+  const notify = (code: number | null, spawnError?: Error): void => {
+    if (settled) return
+    settled = true
+    for (const listener of listeners) listener(code, spawnError)
+  }
+  child.on('exit', (code) => notify(code))
+  child.on('error', (err) => notify(null, err))
   return (callback) => {
     listeners.add(callback)
     return () => { listeners.delete(callback) }
@@ -153,7 +134,7 @@ export interface NamedTunnelHandle {
   process: ChildProcess
   kill: () => void
   /** Register a callback fired when the cloudflared process exits; returns an unsubscriber. */
-  onExit: (callback: (code: number | null) => void) => () => void
+  onExit: (callback: (code: number | null, spawnError?: Error) => void) => () => void
   /** Output collected from the child, for a first-meaningful-line error message. */
   output: () => string
 }
@@ -189,6 +170,17 @@ export function quickTunnelTimeoutMessage(timeoutMs: number, output: string): st
   return `cloudflared quick tunnel timed out after ${timeoutMs}ms — ${reason ?? 'cloudflared printed no reason'} — a proxy/VPN in TUN mode can block the tunnel; quit it and retry`
 }
 
+/** Message for a missing binary; the same for the quick and the named tunnel. */
+export const MISSING_CLOUDFLARED_MESSAGE = 'cloudflared is not installed on PATH — install it and retry'
+
+/** The error message shown when a tunnel process ends or fails to spawn. */
+export function cloudflaredExitMessage(code: number | null, output: string, spawnError?: Error): string {
+  if ((spawnError as { code?: string } | undefined)?.code === 'ENOENT') return MISSING_CLOUDFLARED_MESSAGE
+  const reason = firstMeaningfulErrorLine(output)
+  const suffix = reason === undefined ? '' : ` — ${reason}`
+  return `cloudflared process exited (code=${code ?? 'signal'})${suffix}`
+}
+
 /** argv for the named-tunnel child. `--no-autoupdate` keeps a long-running tunnel from restarting itself mid-session. */
 export function namedTunnelArgs(configPath: string, tunnelId: string): string[] {
   return ['tunnel', '--no-autoupdate', '--config', configPath, 'run', tunnelId]
@@ -215,6 +207,7 @@ export function startNamedTunnel({ configPath, tunnelId }: { configPath: string;
   const output = createOutputBuffer()
   child.stdout?.on('data', (chunk: Buffer) => output.push(chunk))
   child.stderr?.on('data', (chunk: Buffer) => output.push(chunk))
+  child.on('error', (err) => { output.push(err.message) })
   return { process: child, kill: () => { child.kill() }, onExit: makeOnExit(child), output: () => output.text() }
 }
 
@@ -222,8 +215,8 @@ export interface TunnelStatus {
   running: boolean
   mode?: 'quick' | 'named'
   publicUrl?: string
-  /** downloading/starting/registering report live progress while the tunnel comes up. */
-  phase: 'idle' | 'downloading' | 'starting' | 'registering' | 'ready' | 'error'
+  /** starting/registering report live progress while the tunnel comes up. */
+  phase: 'idle' | 'starting' | 'registering' | 'ready' | 'error'
   errorMessage?: string
 }
 
@@ -285,16 +278,12 @@ declare module '@deepseek-ai/cordis' {
 }
 
 export const name = 'maestro-tunnel'
-// Deliberately NOT injecting 'connection' here even though readToken() below
-// reads it: declaring it forces Cordis to defer this plugin's apply() until
-// the connection service is ready, which shifted maestro-tunnel's load order
-// relative to the optional maestro-notifier service and made the startup
-// Telegram notification stop firing at all (regression found live 2026-08-28
-// -- tunnel/proxy still worked, so apply() wasn't stuck, but scheduleStart-
-// upNotification's lazy `ctx.get('maestroNotifier')` came up empty). Read
-// ctx.connection opportunistically instead; see the bounded retry in
-// readToken() for the actual race fix. The service itself is reached through a
-// nested ctx.inject(["connection"]) in apply(), which does not defer apply().
+// Deliberately NOT injecting 'connection' here: declaring it forces Cordis to
+// defer this plugin's apply() until the connection service is ready, which
+// shifted maestro-tunnel's load order relative to the optional
+// maestro-notifier service and made the startup Telegram notification stop
+// firing. The service is reached through a nested ctx.inject(["connection"])
+// in apply(), which does not defer apply().
 export const inject = ['webServer']
 
 /**
@@ -315,10 +304,8 @@ export function apply(ctx: Context): void {
   // Refreshed whenever config is loaded so the PIN gate classifies hosts by
   // the hostname the tunnel actually uses.
   let proxyPort = 3081
-  // `connection` reached through a nested inject: on DSH 0.2.x neither
-  // `ctx.connection` nor `ctx.get('connection')` resolves from this row (it
-  // cannot inject it, see the note above `inject`), and a nested inject does
-  // not defer apply() the way a row-level one does.
+  // `connection` reached through a nested inject so it does not defer apply()
+  // the way a row-level inject does (see the note above `inject`).
   type ConnectionLike = { authenticatedUrl?: (url: string) => string }
   let connectionService: ConnectionLike | undefined
   ;(ctx as any).inject?.(['connection'], (connCtx: any) => {
@@ -553,16 +540,14 @@ export function apply(ctx: Context): void {
   function watchExit(handle: QuickTunnelHandle | NamedTunnelHandle): () => void {
     const onExit = handle.onExit
     if (onExit === undefined) return () => {}
-    return onExit((code) => {
+    return onExit((code, spawnError) => {
       // An intentional stop() killed the child; that is not a failure.
       if (current === undefined) return
       current = undefined
       // cloudflared puts an argument error at the HEAD and a runtime failure at
       // the TAIL, so the reported line must be picked, never blindly tailed (a
       // rejected flag would otherwise be reported as its usage text).
-      const reason = firstMeaningfulErrorLine(handle.output?.() ?? '')
-      const suffix = reason === undefined ? '' : ` — ${reason}`
-      status = { running: false, phase: 'error', errorMessage: `cloudflared process exited (code=${code ?? 'signal'})${suffix}` }
+      status = { running: false, phase: 'error', errorMessage: cloudflaredExitMessage(code, handle.output?.() ?? '', spawnError) }
       watchdog.notifyDown()
     })
   }
@@ -581,7 +566,6 @@ export function apply(ctx: Context): void {
           const target = (ctx as any).webServer.port
           const handle = await startQuickTunnel({
             port: target,
-            home: process.env.DSH_HOME,
             signal: abort.signal,
             onPhase: (phase) => { status = { ...status, phase } },
           })
@@ -617,7 +601,6 @@ export function apply(ctx: Context): void {
         // already have installed a newer attempt.
         if (startAbort === abort) startAbort = undefined
       }
-      if (startAbort === abort) startAbort = undefined
       return status
     })()
     starting = attempt
@@ -679,7 +662,6 @@ export function apply(ctx: Context): void {
   // optional notifier plugin is installed), deliver the protected "DSH web is ready" update.
   scheduleStartupNotification({
     initialReady: () => tunnelController.initialReady(),
-    loadConfig: () => loadUserConfig(),
     readPin,
     status: () => tunnelController.status(),
     notifier: () => ctx.get?.('maestroNotifier') as import('./startup-notify.js').NotifierLike | undefined,

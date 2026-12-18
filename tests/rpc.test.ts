@@ -99,15 +99,12 @@ describe('PIN endpoints', () => {
 
   it('rotatePin returns the rotated value and notifies once', async () => {
     const { handler, maestroTunnel, notifier } = deps()
-    // The notifier target is read from the notifier domain.
-    const { set } = await import('../src/host/vendor/store.js')
-    await set('notifier', { telegram: { botToken: '123:abc', chatId: '-100' } })
     const res: any = await handler('maestro.rotatePin', {})
     expect(maestroTunnel.rotatePin).toHaveBeenCalled()
     expect(res.value).toEqual({ pin: '33334444' })
     await new Promise((r) => setTimeout(r, 10))
     expect(notifier.send).toHaveBeenCalledTimes(1)
-    expect(String((notifier.send.mock.calls[0] as unknown[])[2]?.text ?? JSON.stringify(notifier.send.mock.calls[0]))).toContain('33334444')
+    expect(notifier.send).toHaveBeenCalledWith('telegram', undefined, { text: expect.stringContaining('33334444') })
   })
 
   it('keeps the rotation successful when the notifier is absent or unconfigured', async () => {
@@ -143,10 +140,10 @@ describe('PIN endpoints', () => {
     expect(res.value).toEqual({ enabled: true, pin: '55556666' })
   })
 
-  it('lanPin.setEnabled persists the gate, reloads the proxy and reports requiresRestart', async () => {
+  it('lanPin.setEnabled persists the gate and reloads the proxy', async () => {
     const { handler, maestroTunnel } = deps()
     const res: any = await handler('maestro.lanPin.setEnabled', { enabled: true })
-    expect(res.value).toMatchObject({ enabled: true, requiresRestart: true })
+    expect(res.value).toEqual({ enabled: true })
     expect(maestroTunnel.reloadConfig).toHaveBeenCalled()
   })
 })
