@@ -3,12 +3,21 @@
 
 ## [Unreleased]
 
-### Changed
+### Breaking
 
-- Admit DSH 0.3.x in the dsh peer ranges; type-check against 0.3.0-rc.1.
+- Support only DSH 0.3.x: the `@deepseek-ai/dsh-client-connection` and `@deepseek-ai/dsh-client-ui-slots` peers and `engines.dsh` are `>=0.3.0-0 <0.4.0-0`, the `@deepseek-ai/cordis` peer is `~4.2.0`, and `engines.node` is `^24.22.3 || >=26.13.1`. DevDependencies type-check against 0.3.0-rc.4. DSH 0.1.x and 0.2.x are no longer supported.
+
+### Fixed
+
+- Startup and PIN-rotation notifications omit the explicit Telegram target so the `maestroNotifier` service resolves its configured target; remote no longer reads the `notifier` settings domain.
+- The quick tunnel rejects a missing `cloudflared` binary with an actionable "not installed on PATH" message.
 
 ### Removed
 
+- The dead welcome-store patch (`src/client/patch/patches/welcome.ts`) and its client call.
+- The `cloudflared` auto-downloader (`src/host/cloudflared-fetch.ts`) and its `downloading` tunnel phase; `cloudflared` must be on PATH.
+- The QR claims from the package description and README; access is PIN-only.
+- The unused `requiresRestart` field on `maestro.lanPin.setEnabled`, the stale comments it carried, and the source-checkout resolution path in the BlockAssembler locator.
 - The PIN gate no longer exempts `/hooks/gitlab-mr`, `/hooks/gitlab-mr/trigger` or the
   supervisor resume RPC: the review webhook receiver and core auto-resume are retired, so those
   paths had no handler. The `gateExemptPathPrefixes` proxy option is gone with them.

@@ -17,3 +17,4 @@ jobs:
     uses: ddtcorex/maestro-ci/.github/workflows/node-plugin.yml@689916eaef46b2bb0b6948e5b4b878d158435d0d
     with:
       pnpm-version: ""
+      node-version: '24'

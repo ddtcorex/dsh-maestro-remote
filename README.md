@@ -30,8 +30,8 @@ tunnel state.
 
 ## Requirements
 
-- Node.js `^22.19.0 || >=24.0.0` and pnpm 11+. A shell that defaults to Node 20 fails with `No such built-in module: node:sqlite`; put a Node 22 `bin` first on `PATH` before running `dsh` or `pnpm`.
-- DSH 0.1.x or 0.2.x (peer range `<0.3.0-0`).
+- Node.js `^24.22.3 || >=26.13.1` and pnpm 11+.
+- DSH 0.3.x only: `engines.dsh` and the `@deepseek-ai/dsh-client-*` peers are `>=0.3.0-0 <0.4.0-0`, and the cordis peer is `~4.2.0`.
 - `cloudflared` on PATH.
 
 ## Install
@@ -41,9 +41,9 @@ dsh plugin --profile web add @ddtcorex/dsh-maestro-remote
 ```
 
 The package ships its own `cordis.patch.yml`, applied automatically. It includes a
-`connection` entry that declares `webServer`, which DSH 0.2.x needs before
-`rpc.handle` can register a channel. Do not copy it into the profile patch, and do not
-add the rows by hand (duplicate ids crash the loader). Restart `dsh web` after install.
+`connection` entry that declares `webServer` so `rpc.handle` can register its channel.
+Do not copy it into the profile patch, and do not add the rows by hand (duplicate ids
+crash the loader). Restart `dsh web` after install.
 
 To get an exact release instead of whatever the package manager resolves, pin it:
 `dsh plugin --profile web add @ddtcorex/dsh-maestro-remote@<version>`.

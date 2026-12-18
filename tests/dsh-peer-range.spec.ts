@@ -4,32 +4,23 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 /**
- * Guards the DSH peer contract.
+ * Guards the DSH 0.3.x peer and engine contract.
  *
- * DSH 0.1.7-rc.1 denies any profile row whose `@deepseek-ai/dsh*` peer cannot be satisfied
- * by the running runtime, evaluated with `includePrerelease: true`. An exact pin therefore
- * disables the plugin at boot on the very next DSH release.
- *
- * The check is structural and dependency-free on purpose: `semver` is not a dependency of
- * this package, and hand-rolling a comparator is how a guard starts lying. It asserts the
- * shape of the contract instead — a range, an early floor, and a `-0` ceiling.
+ * DSH denies any profile row whose `@deepseek-ai/dsh*` peer cannot be satisfied
+ * by the running runtime (`includePrerelease: true`), and `engines.dsh` is a
+ * second gate the peer check never sees. The check is structural and
+ * dependency-free: `semver` is not a dependency of this package.
  */
 const here = dirname(fileURLToPath(import.meta.url))
 const manifest = JSON.parse(readFileSync(resolve(here, '../package.json'), 'utf8')) as {
   peerDependencies?: Record<string, string>
+  engines?: Record<string, string>
 }
 
-/** The one range every dsh peer must carry. Keep in sync with the workspace AGENTS.md rule. */
-const NORMALIZED = '^0.1.0-rc.6 || >=0.1.1-rc.0 <0.3.0-0 || >=0.3.0-0 <0.4.0-0'
+const DSH_PEER_RANGE = '>=0.3.0-0 <0.4.0-0'
+const CORDIS_PEER_RANGE = '~4.2.0'
+const NODE_ENGINE = '^24.22.3 || >=26.13.1'
 const FORBIDDEN_PEER_PREFIX = '@deepseek-ai/dsh'
-
-/**
- * The cordis build the running host ships. Cordis is a runtime peer, not a `@deepseek-ai/dsh*`
- * package, so the filter below and the profile row gate both miss it: a stale range is
- * genuinely unsatisfied yet never denied, and it rots silently until a registry install
- * reports unmet peers. Pin it to the build the host actually runs.
- */
-const CORDIS_PEER_RANGE = '~4.1.0 || ~4.2.0-alpha.1'
 
 interface Violation { name: string; range: string; reasons: string[] }
 
@@ -39,15 +30,19 @@ function dshPeers(): Array<[string, string]> {
   )
 }
 
+function reasonsFor(range: string): string[] {
+  const reasons: string[] = []
+  if (/^\d/.test(range.trim())) reasons.push('exact pin')
+  if (!/<\s*0\.\d/.test(range)) reasons.push('missing ceiling')
+  else if (!/0\.4\.0-0/.test(range)) reasons.push('ceiling lacks -0 suffix')
+  if (/(?:>=|\^|~)?\s*0\.[012]\.\d/.test(range)) reasons.push('floor below 0.3')
+  return reasons
+}
+
 function violations(): Violation[] {
   const found: Violation[] = []
   for (const [name, range] of dshPeers()) {
-    const reasons: string[] = []
-    if (/^\d/.test(range.trim())) reasons.push('exact pin')
-    if (!/<\s*0\.\d/.test(range)) reasons.push('missing ceiling')
-    else if (!/0\.4\.0-0/.test(range)) reasons.push('ceiling lacks -0 suffix')
-    const earlyFloor = /(?:>=|\^|~)?\s*0\.1\.\d/.test(range)
-    if (!earlyFloor) reasons.push('floor too late')
+    const reasons = reasonsFor(range)
     if (reasons.length > 0) found.push({ name, range, reasons })
   }
   return found
@@ -58,8 +53,8 @@ describe('dsh peer ranges', () => {
     expect(dshPeers().length).toBeGreaterThan(0)
   })
 
-  it('uses the normalized range for every dsh peer', () => {
-    for (const [name, range] of dshPeers()) expect(range, name).toBe(NORMALIZED)
+  it('uses the normalized 0.3.x range for every dsh peer', () => {
+    for (const [name, range] of dshPeers()) expect(range, name).toBe(DSH_PEER_RANGE)
   })
 
   it('reports no structural violations', () => {
@@ -71,12 +66,25 @@ describe('dsh peer ranges', () => {
     expect(manifest.peerDependencies?.['@deepseek-ai/cordis']).toBe(CORDIS_PEER_RANGE)
   })
 
-  it('flags an exact pin (the 2026-09-23 incident)', () => {
-    expect(/^\d/.test('0.1.7-alpha.2')).toBe(true)
+  it('declares the DSH 0.3.x engines', () => {
+    expect(manifest.engines?.dsh).toBe(DSH_PEER_RANGE)
+    expect(manifest.engines?.node).toBe(NODE_ENGINE)
+  })
+
+  it('flags an exact pin', () => {
+    expect(reasonsFor('0.3.0-rc.4')).toContain('exact pin')
+  })
+
+  it('flags a missing ceiling', () => {
+    expect(reasonsFor('>=0.3.0-0')).toContain('missing ceiling')
   })
 
   it('flags a ceiling that lacks the -0 suffix', () => {
-    expect(/0\.4\.0-0/.test('^0.1.0-rc.6 || >=0.1.1-rc.0 <0.4.0')).toBe(false)
-    expect(/0\.4\.0-0/.test(NORMALIZED)).toBe(true)
+    expect(reasonsFor('>=0.3.0-0 <0.4.0')).toContain('ceiling lacks -0 suffix')
+    expect(reasonsFor(DSH_PEER_RANGE)).toEqual([])
+  })
+
+  it('flags a floor below 0.3', () => {
+    expect(reasonsFor('^0.1.0-rc.6 || >=0.3.0-0 <0.4.0-0')).toContain('floor below 0.3')
   })
 })
