@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
-import { firstMeaningfulErrorLine, namedTunnelArgs, quickTunnelTimeoutMessage, startNamedTunnel, startQuickTunnel } from '../src/host/tunnel.ts'
+import { cloudflaredExitMessage, firstMeaningfulErrorLine, namedTunnelArgs, quickTunnelTimeoutMessage, startNamedTunnel, startQuickTunnel } from '../src/host/tunnel.ts'
 
 const { mockSpawn, children } = vi.hoisted(() => ({
   mockSpawn: vi.fn(),
@@ -125,10 +125,17 @@ describe('cloudflared spawn errors', () => {
 
   it('routes a named tunnel spawn error to the exit listener without throwing', () => {
     const handle = startNamedTunnel({ configPath: '/tmp/cloudflared-config.yml', tunnelId: 'test-tunnel' })
-    const seen: Array<number | null> = []
-    handle.onExit((code) => seen.push(code))
+    const seen: Array<{ code: number | null; error?: Error }> = []
+    handle.onExit((code, error) => seen.push({ code, error }))
     expect(() => children[0]?.emit('error', Object.assign(new Error('spawn cloudflared ENOENT'), { code: 'ENOENT' }))).not.toThrow()
-    expect(seen).toEqual([null])
+    expect(seen.map((entry) => entry.code)).toEqual([null])
     expect(handle.output()).toContain('ENOENT')
+    expect(cloudflaredExitMessage(seen[0]?.code ?? null, handle.output(), seen[0]?.error)).toBe('cloudflared is not installed on PATH — install it and retry')
+  })
+
+  it('keeps the process-exit message for a named tunnel that started and then crashed', () => {
+    const handle = startNamedTunnel({ configPath: '/tmp/cloudflared-config.yml', tunnelId: 'test-tunnel' })
+    children[0]?.emit('exit', 1)
+    expect(cloudflaredExitMessage(1, handle.output())).toBe('cloudflared process exited (code=1)')
   })
 })

@@ -22,7 +22,7 @@ export interface QuickTunnelHandle {
   url: string
   kill: () => void
   /** Register a callback fired when the cloudflared process exits; returns an unsubscriber. */
-  onExit?: (callback: (code: number | null) => void) => () => void
+  onExit?: (callback: (code: number | null, spawnError?: Error) => void) => () => void
   /** Output collected from the child, for a first-meaningful-line error message. */
   output?: () => string
 }
@@ -69,7 +69,7 @@ export function startQuickTunnel({ port, timeoutMs = 30_000, command = 'cloudfla
     const onError = (err: Error): void => {
       cleanup()
       const code = (err as { code?: string }).code
-      rejectPromise(new Error(code === 'ENOENT' ? 'cloudflared is not installed on PATH — install it and retry' : `cloudflared failed to start: ${err.message}`))
+      rejectPromise(new Error(code === 'ENOENT' ? MISSING_CLOUDFLARED_MESSAGE : `cloudflared failed to start: ${err.message}`))
     }
     function cleanup(): void {
       clearTimeout(timer)
@@ -93,16 +93,16 @@ export function startQuickTunnel({ port, timeoutMs = 30_000, command = 'cloudfla
 }
 
 /** Fan child-exit events out to registered listeners. */
-function makeOnExit(child: ChildProcess): (callback: (code: number | null) => void) => () => void {
-  const listeners = new Set<(code: number | null) => void>()
+function makeOnExit(child: ChildProcess): (callback: (code: number | null, spawnError?: Error) => void) => () => void {
+  const listeners = new Set<(code: number | null, spawnError?: Error) => void>()
   let settled = false
-  const notify = (code: number | null): void => {
+  const notify = (code: number | null, spawnError?: Error): void => {
     if (settled) return
     settled = true
-    for (const listener of listeners) listener(code)
+    for (const listener of listeners) listener(code, spawnError)
   }
   child.on('exit', (code) => notify(code))
-  child.on('error', () => notify(null))
+  child.on('error', (err) => notify(null, err))
   return (callback) => {
     listeners.add(callback)
     return () => { listeners.delete(callback) }
@@ -134,7 +134,7 @@ export interface NamedTunnelHandle {
   process: ChildProcess
   kill: () => void
   /** Register a callback fired when the cloudflared process exits; returns an unsubscriber. */
-  onExit: (callback: (code: number | null) => void) => () => void
+  onExit: (callback: (code: number | null, spawnError?: Error) => void) => () => void
   /** Output collected from the child, for a first-meaningful-line error message. */
   output: () => string
 }
@@ -168,6 +168,17 @@ export function firstMeaningfulErrorLine(output: string): string | undefined {
 export function quickTunnelTimeoutMessage(timeoutMs: number, output: string): string {
   const reason = firstMeaningfulErrorLine(output)
   return `cloudflared quick tunnel timed out after ${timeoutMs}ms — ${reason ?? 'cloudflared printed no reason'} — a proxy/VPN in TUN mode can block the tunnel; quit it and retry`
+}
+
+/** Message for a missing binary; the same for the quick and the named tunnel. */
+export const MISSING_CLOUDFLARED_MESSAGE = 'cloudflared is not installed on PATH — install it and retry'
+
+/** The error message shown when a tunnel process ends or fails to spawn. */
+export function cloudflaredExitMessage(code: number | null, output: string, spawnError?: Error): string {
+  if ((spawnError as { code?: string } | undefined)?.code === 'ENOENT') return MISSING_CLOUDFLARED_MESSAGE
+  const reason = firstMeaningfulErrorLine(output)
+  const suffix = reason === undefined ? '' : ` — ${reason}`
+  return `cloudflared process exited (code=${code ?? 'signal'})${suffix}`
 }
 
 /** argv for the named-tunnel child. `--no-autoupdate` keeps a long-running tunnel from restarting itself mid-session. */
@@ -529,16 +540,14 @@ export function apply(ctx: Context): void {
   function watchExit(handle: QuickTunnelHandle | NamedTunnelHandle): () => void {
     const onExit = handle.onExit
     if (onExit === undefined) return () => {}
-    return onExit((code) => {
+    return onExit((code, spawnError) => {
       // An intentional stop() killed the child; that is not a failure.
       if (current === undefined) return
       current = undefined
       // cloudflared puts an argument error at the HEAD and a runtime failure at
       // the TAIL, so the reported line must be picked, never blindly tailed (a
       // rejected flag would otherwise be reported as its usage text).
-      const reason = firstMeaningfulErrorLine(handle.output?.() ?? '')
-      const suffix = reason === undefined ? '' : ` — ${reason}`
-      status = { running: false, phase: 'error', errorMessage: `cloudflared process exited (code=${code ?? 'signal'})${suffix}` }
+      status = { running: false, phase: 'error', errorMessage: cloudflaredExitMessage(code, handle.output?.() ?? '', spawnError) }
       watchdog.notifyDown()
     })
   }
