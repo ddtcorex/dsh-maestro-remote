@@ -16,7 +16,6 @@ and `maestro-patch` (the zero-fork patch shim absorbed from `dsh-maestro-patch`)
   on boot.
 - **Remote proxy**: request handler for the tunnel target with PIN auth
   (constant-time comparison), reloadable config.
-- **cloudflared fetcher**: resolves the binary from PATH or installs it into a cache dir.
 
 ## Settings
 
@@ -33,6 +32,7 @@ tunnel state.
 
 - Node.js `^22.19.0 || >=24.0.0` and pnpm 11+. A shell that defaults to Node 20 fails with `No such built-in module: node:sqlite`; put a Node 22 `bin` first on `PATH` before running `dsh` or `pnpm`.
 - DSH 0.1.x or 0.2.x (peer range `<0.3.0-0`).
+- `cloudflared` on PATH.
 
 ## Install
 

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
-import { firstMeaningfulErrorLine, namedTunnelArgs, quickTunnelTimeoutMessage, startNamedTunnel } from '../src/host/tunnel.ts'
+import { firstMeaningfulErrorLine, namedTunnelArgs, quickTunnelTimeoutMessage, startNamedTunnel, startQuickTunnel } from '../src/host/tunnel.ts'
 
 const { mockSpawn, children } = vi.hoisted(() => ({
   mockSpawn: vi.fn(),
@@ -107,5 +107,28 @@ describe('named tunnel output', () => {
     const handle = startNamedTunnel({ configPath: '/tmp/cloudflared-config.yml', tunnelId: 'test-tunnel' })
     children[0]?.stderr.write('Incorrect Usage: flag provided but not defined: -bogus\nUSAGE:\n   cloudflared ...\n')
     expect(firstMeaningfulErrorLine(handle.output())).toBe('Incorrect Usage: flag provided but not defined: -bogus')
+  })
+})
+
+describe('cloudflared spawn errors', () => {
+  it('rejects the quick tunnel with an install hint when the command is missing', async () => {
+    const promise = startQuickTunnel({ port: 1, command: '/nonexistent/cloudflared-x', timeoutMs: 1000 })
+    await vi.waitFor(() => expect(children.length).toBe(1))
+    children[0]?.emit('error', Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' }))
+    await expect(promise).rejects.toThrow(/not installed on PATH/)
+    expect(mockSpawn).toHaveBeenCalledWith(
+      '/nonexistent/cloudflared-x',
+      ['tunnel', '--url', 'http://127.0.0.1:1', '--protocol', 'http2', '--no-autoupdate'],
+      { stdio: ['ignore', 'pipe', 'pipe'] },
+    )
+  })
+
+  it('routes a named tunnel spawn error to the exit listener without throwing', () => {
+    const handle = startNamedTunnel({ configPath: '/tmp/cloudflared-config.yml', tunnelId: 'test-tunnel' })
+    const seen: Array<number | null> = []
+    handle.onExit((code) => seen.push(code))
+    expect(() => children[0]?.emit('error', Object.assign(new Error('spawn cloudflared ENOENT'), { code: 'ENOENT' }))).not.toThrow()
+    expect(seen).toEqual([null])
+    expect(handle.output()).toContain('ENOENT')
   })
 })

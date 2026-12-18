@@ -6,7 +6,6 @@ import type { Context } from '@deepseek-ai/cordis'
 import { loadUserConfig, saveUserConfig } from './config-store.js'
 import { readPin, readLanPin, rotatePin, rotateLanPin } from './pin-store.js'
 import { createRemoteProxy, lanUrls, policyHost, resolvePinSessionTtlHours, type RemoteProxyHandle } from './remote-proxy.js'
-import { resolveCloudflared } from './cloudflared-fetch.js'
 import { scheduleStartupNotification } from './startup-notify.js'
 import { createTunnelWatchdog } from './tunnel-watchdog.js'
 import { createSerializedWriter } from './serialized-writes.js'
@@ -31,45 +30,21 @@ export interface QuickTunnelHandle {
 export interface StartQuickTunnelOptions {
   port: number
   timeoutMs?: number
-  /** `$DSH_HOME` for the persistent cloudflared binary cache. */
-  home?: string
+  command?: string
   signal?: AbortSignal
-  onPhase?: (phase: 'downloading' | 'starting' | 'registering' | 'ready') => void
-  /** Test seams for the cloudflared resolver. */
-  internals?: {
-    commandOnPath?: () => boolean
-    fetch?: typeof fetch
-  }
+  onPhase?: (phase: 'starting' | 'registering' | 'ready') => void
 }
 
 /**
  * Spawn a Cloudflare quick tunnel; resolves once cloudflared prints its
- * assigned URL. The binary comes from resolveCloudflared, so machines without
- * a PATH installation download it through the mirror chain into the plugin's
- * persistent cache. `--protocol http2` keeps the tunnel on TCP 443 — many
- * networks block the default QUIC transport's UDP 7844 (Cloudflare error 1033).
+ * assigned URL. Requires `cloudflared` on PATH. `--protocol http2` keeps the
+ * tunnel on TCP 443 — many networks block the default QUIC transport's UDP
+ * 7844 (Cloudflare error 1033).
  */
-export function startQuickTunnel({ port, timeoutMs = 30_000, home, signal, onPhase, internals }: StartQuickTunnelOptions): Promise<QuickTunnelHandle> {
-  return new Promise(async (resolvePromise, rejectPromise) => {
-    let bin: string
-    try {
-      bin = await resolveCloudflared({
-        ...(home !== undefined ? { home } : {}),
-        ...(signal !== undefined ? { signal } : {}),
-        ...(onPhase !== undefined ? { onPhase: (phase: 'downloading') => onPhase(phase) } : {}),
-        ...(internals !== undefined
-          ? { internals: {
-              ...(internals.commandOnPath !== undefined ? { commandOnPath: internals.commandOnPath } : {}),
-              ...(internals.fetch !== undefined ? { fetch: internals.fetch } : {}),
-            } }
-          : {}),
-      })
-    } catch (err) {
-      rejectPromise(err instanceof Error ? err : new Error(String(err)))
-      return
-    }
+export function startQuickTunnel({ port, timeoutMs = 30_000, command = 'cloudflared', signal, onPhase }: StartQuickTunnelOptions): Promise<QuickTunnelHandle> {
+  return new Promise((resolvePromise, rejectPromise) => {
     onPhase?.('starting')
-    const child = spawn(bin, ['tunnel', '--url', `http://127.0.0.1:${port}`, '--protocol', 'http2', '--no-autoupdate'], { stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(command, ['tunnel', '--url', `http://127.0.0.1:${port}`, '--protocol', 'http2', '--no-autoupdate'], { stdio: ['ignore', 'pipe', 'pipe'] })
     onPhase?.('registering')
     let buf = ''
     const timer = setTimeout(() => {
@@ -93,7 +68,8 @@ export function startQuickTunnel({ port, timeoutMs = 30_000, home, signal, onPha
     }
     const onError = (err: Error): void => {
       cleanup()
-      rejectPromise(new Error(`cloudflared failed to start: ${err.message}`))
+      const code = (err as { code?: string }).code
+      rejectPromise(new Error(code === 'ENOENT' ? 'cloudflared is not installed on PATH — install it and retry' : `cloudflared failed to start: ${err.message}`))
     }
     function cleanup(): void {
       clearTimeout(timer)
@@ -119,9 +95,14 @@ export function startQuickTunnel({ port, timeoutMs = 30_000, home, signal, onPha
 /** Fan child-exit events out to registered listeners. */
 function makeOnExit(child: ChildProcess): (callback: (code: number | null) => void) => () => void {
   const listeners = new Set<(code: number | null) => void>()
-  child.on('exit', (code) => {
+  let settled = false
+  const notify = (code: number | null): void => {
+    if (settled) return
+    settled = true
     for (const listener of listeners) listener(code)
-  })
+  }
+  child.on('exit', (code) => notify(code))
+  child.on('error', () => notify(null))
   return (callback) => {
     listeners.add(callback)
     return () => { listeners.delete(callback) }
@@ -215,6 +196,7 @@ export function startNamedTunnel({ configPath, tunnelId }: { configPath: string;
   const output = createOutputBuffer()
   child.stdout?.on('data', (chunk: Buffer) => output.push(chunk))
   child.stderr?.on('data', (chunk: Buffer) => output.push(chunk))
+  child.on('error', (err) => { output.push(err.message) })
   return { process: child, kill: () => { child.kill() }, onExit: makeOnExit(child), output: () => output.text() }
 }
 
@@ -222,8 +204,8 @@ export interface TunnelStatus {
   running: boolean
   mode?: 'quick' | 'named'
   publicUrl?: string
-  /** downloading/starting/registering report live progress while the tunnel comes up. */
-  phase: 'idle' | 'downloading' | 'starting' | 'registering' | 'ready' | 'error'
+  /** starting/registering report live progress while the tunnel comes up. */
+  phase: 'idle' | 'starting' | 'registering' | 'ready' | 'error'
   errorMessage?: string
 }
 
@@ -581,7 +563,6 @@ export function apply(ctx: Context): void {
           const target = (ctx as any).webServer.port
           const handle = await startQuickTunnel({
             port: target,
-            home: process.env.DSH_HOME,
             signal: abort.signal,
             onPhase: (phase) => { status = { ...status, phase } },
           })
