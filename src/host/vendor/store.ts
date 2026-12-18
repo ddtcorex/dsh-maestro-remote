@@ -1,10 +1,8 @@
-// vendored from dsh-maestro-core store, sha256:cdde17e2643bb0080abc00dced853474966d38d1d730e2362a741d68ed426192
+// vendored from dsh-maestro-core store, sha256:c768d738995703a0b00e712f97ab8258d5fd4e1f6299b86a879da6303513e082
 import { homedir } from 'node:os'
 import { randomBytes } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { mkdir, open, readFile, rename, unlink, stat, rm, writeFile, link } from 'node:fs/promises'
-import { mkdirSync, readFileSync } from 'node:fs'
-import { watch, type FSWatcher } from 'node:fs'
 
 export interface SettingsDoc {
   version: 1
@@ -19,7 +17,6 @@ export interface DomainValidator {
 const EMPTY_DOC: SettingsDoc = { version: 1, domains: {} }
 
 const domainValidators = new Map<string, DomainValidator>()
-const changeCbs = new Set<(domain: string) => void>()
 
 /**
  * Identity of the settings file a cached document was read from. mtime alone is
@@ -58,154 +55,9 @@ export function defineDomain(name: string, validator: DomainValidator): void {
   domainValidators.set(name, validator)
 }
 
-// ---------------------------------------------------------------------------
-// change notification
-// ---------------------------------------------------------------------------
-
-/**
- * Every plugin embeds its own copy of this module, so a listener has to hear
- * writes made by another copy (or by another process), not only writes made
- * through the copy that owns it. While at least one listener exists we watch
- * the settings file and compare every domain against `snapshot`; a local write
- * refreshes `snapshot` before it fires the callbacks, so it never fires twice.
- *
- * The watcher resolves DSH_HOME once, when it starts. A store pinned to an
- * explicit `dshHome` therefore stays out of the watched home and neither fires
- * nor receives notifications for writes that go somewhere else.
- */
-const WATCH_DEBOUNCE_MS = 50
-const POLL_MS = 2_000
-const FILE_BASENAME = 'settings.json'
-
-let watcher: FSWatcher | null = null
-let pollTimer: NodeJS.Timeout | null = null
-let debounceTimer: NodeJS.Timeout | null = null
-let snapshot: Record<string, string> = {}
-let watchedHome: string | null = null
-let checking = false
-
-/** JSON text per domain, so a value change is a cheap string comparison. */
-function fingerprint(doc: SettingsDoc): Record<string, string> {
-  const out: Record<string, string> = {}
-  for (const [domain, value] of Object.entries(doc.domains)) {
-    out[domain] = JSON.stringify(value) ?? 'undefined'
-  }
-  return out
-}
-
-/**
- * Seed the snapshot synchronously so a write racing `onChange` cannot slip
- * between "listener registered" and "snapshot taken" and go unnoticed.
- */
-function readSnapshotSync(home: string): Record<string, string> {
-  try {
-    return fingerprint(parseDoc(readFileSync(storePath({ dshHome: home }), 'utf8')))
-  } catch {
-    return {} // no store on disk yet: every domain is new
-  }
-}
-
-/**
- * Run every listener for one domain. Each callback gets its own try/catch: a
- * throwing listener must neither reject the write that already committed nor
- * hide the change from the listeners registered after it.
- */
-function fire(domain: string): void {
-  for (const cb of [...changeCbs]) {
-    try {
-      cb(domain)
-    } catch (err) {
-      console.warn(`config-lib: onChange callback for '${domain}' threw: ${err instanceof Error ? err.message : String(err)}`)
-    }
-  }
-}
-
-async function checkExternal(): Promise<void> {
-  if (changeCbs.size === 0 || watchedHome === null || checking) return
-  checking = true
-  try {
-    // load() invalidates its own cache on an mtime change, so this sees other
-    // writers' values without an extra stat.
-    const next = fingerprint(await load({ dshHome: watchedHome }))
-    const changed: string[] = []
-    for (const domain of new Set([...Object.keys(snapshot), ...Object.keys(next)])) {
-      // A domain that disappeared compares against undefined and counts as changed.
-      if (snapshot[domain] !== next[domain]) changed.push(domain)
-    }
-    snapshot = next
-    for (const domain of changed) fire(domain)
-  } catch {
-    // A transient read failure must never break boot; the next tick retries.
-  } finally {
-    checking = false
-  }
-}
-
-function scheduleCheck(): void {
-  if (debounceTimer) clearTimeout(debounceTimer)
-  debounceTimer = setTimeout(() => {
-    debounceTimer = null
-    void checkExternal()
-  }, WATCH_DEBOUNCE_MS)
-  debounceTimer.unref()
-}
-
-function stopWatching(): void {
-  watcher?.close()
-  watcher = null
-  if (pollTimer) clearInterval(pollTimer)
-  pollTimer = null
-  if (debounceTimer) clearTimeout(debounceTimer)
-  debounceTimer = null
-  snapshot = {}
-  watchedHome = null
-}
-
-function startWatching(): void {
-  if (watcher || pollTimer) return
-  const home = resolveDshHome()
-  const path = storePath({ dshHome: home })
-  watchedHome = home
-  snapshot = readSnapshotSync(home)
-  try {
-    // fs.watch is not recursive, so it only sees the file when its own
-    // directory exists; the store is the only writer of that path either way.
-    mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-    const w = watch(dirname(path), { persistent: false }, (_event, filename) => {
-      if (filename === null || filename === FILE_BASENAME) scheduleCheck()
-    })
-    // An unhandled 'error' event (EMFILE, directory removed, ...) would crash
-    // the host. Drop the watcher and let the poll below carry on alone.
-    w.on('error', () => {
-      try { w.close() } catch { /* already closed */ }
-      if (watcher === w) watcher = null
-    })
-    watcher = w
-  } catch {
-    watcher = null // polling below still covers the change
-  }
-  pollTimer = setInterval(() => void checkExternal(), POLL_MS)
-  pollTimer.unref()
-}
-
-/** Fire callbacks registered through this instance after a successful set(). */
-export function onChange(cb: (domain: string) => void): () => void {
-  changeCbs.add(cb)
-  startWatching()
-  let disposed = false
-  return () => {
-    if (disposed) return
-    disposed = true
-    changeCbs.delete(cb)
-    if (changeCbs.size === 0) stopWatching()
-  }
-}
-
-/** Test seam: drop the memoized document and listeners (schemas are kept). */
+/** Test seam: drop the memoized document (schemas are kept). */
 export function resetForTests(): void {
   cached = null
-  changeCbs.clear()
-  stopWatching()
 }
 
 // ---------------------------------------------------------------------------
@@ -367,7 +219,6 @@ export async function set(
 ): Promise<void> {
   const path = storePath(opts)
   const key = resolveDshHome(opts?.dshHome)
-  let written: unknown
   await withLock(path, async () => {
     const doc = await readDoc(path)
     const validator = domainValidators.get(domain)
@@ -377,22 +228,18 @@ export async function set(
       if (!res.ok) throw new Error(`config-lib: validation failed for '${domain}': ${res.error}`)
     }
     doc.domains[domain] = merged
-    written = merged
     await writeDocLocked(path, doc)
     cached = { key, doc, sig: await fileSig(path) }
   })
-  // Refresh the watched copy first so the watcher sees no diff for this write.
-  if (watchedHome === key) snapshot[domain] = JSON.stringify(written) ?? 'undefined'
-  fire(domain)
 }
 
 /**
  * Delete one TOP-LEVEL key of a domain — the delete operation `set()` cannot
  * express (a merge patch has no delete signal: `null` persists as null).
  * Dotted paths are rejected to keep the semantics exactly one key. No-op
- * (`false`, no write, no callbacks) when the domain is absent/not an object
- * or the key is absent. Otherwise the resulting domain is validated like a
- * `set()` before the atomic write; `true` means the key is gone.
+ * (`false`, no write) when the domain is absent/not an object or the key is
+ * absent. Otherwise the resulting domain is validated like a `set()` before
+ * the atomic write; `true` means the key is gone.
  */
 export async function unset(
   domain: string,
@@ -404,8 +251,7 @@ export async function unset(
   }
   const path = storePath(opts)
   const homeKey = resolveDshHome(opts?.dshHome)
-  let written: Record<string, unknown> | undefined
-  const deleted = await withLock(path, async () => {
+  return withLock(path, async () => {
     const doc = await readDoc(path)
     const bucket = doc.domains[domain]
     if (typeof bucket !== 'object' || bucket === null || Array.isArray(bucket)) return false
@@ -418,16 +264,10 @@ export async function unset(
       if (!res.ok) throw new Error(`config-lib: validation failed for '${domain}': ${res.error}`)
     }
     doc.domains[domain] = next
-    written = next
     await writeDocLocked(path, doc)
     cached = { key: homeKey, doc, sig: await fileSig(path) }
     return true
   })
-  if (deleted) {
-    if (watchedHome === homeKey) snapshot[domain] = JSON.stringify(written) ?? 'undefined'
-    fire(domain)
-  }
-  return deleted
 }
 
 /** Names of domains registered via defineDomain (schema owners). */
@@ -436,7 +276,7 @@ export function definedDomains(): string[] {
 }
 
 // ---------------------------------------------------------------------------
-// flat-key adapter map (live: remote and supervisor read through readFlat)
+// flat-key adapter map (read by the vendored consumers such as dsh-maestro-remote, not by core)
 // ---------------------------------------------------------------------------
 
 export const DOMAIN_KEY_MAP: Record<string, string> = {
