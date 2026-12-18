@@ -8,9 +8,7 @@ beforeEach(() => {
 function makeDeps(overrides: Partial<StartupNotifyDependencies> = {}): StartupNotifyDependencies {
   return {
     initialReady: vi.fn().mockResolvedValue(undefined),
-    loadConfig: vi.fn().mockResolvedValue({ telegramBotToken: 'bot-token', telegramChatId: '-1001234567890' }),
     readPin: vi.fn().mockResolvedValue('81117443'),
-    readToken: vi.fn().mockResolvedValue('tok-abc123'),
     status: () => ({ running: true, publicUrl: 'https://dsh.example.com', phase: 'ready' }),
     notifier: { send: vi.fn().mockResolvedValue({ sent: true }) },
     logger: { info: vi.fn(), warn: vi.fn() },
@@ -21,7 +19,7 @@ function makeDeps(overrides: Partial<StartupNotifyDependencies> = {}): StartupNo
 const EXPECTED_TEXT = '<b>🚀 DSH Web is Ready</b>\n<b>🔑 PIN:</b> <code>81117443</code>\n<b>🌐 Public URL:</b> https://dsh.example.com'
 
 describe('scheduleStartupNotification', () => {
-  it('waits for initialReady, then sends the telegram target and startup text without leaking credentials to logs', async () => {
+  it('waits for initialReady, then sends the startup text with no explicit target and without leaking credentials to logs', async () => {
     let releaseInitialReady: (() => void) | undefined
     const deps = makeDeps({
       initialReady: vi.fn().mockImplementation(() => new Promise<void>((resolve) => { releaseInitialReady = resolve })),
@@ -33,7 +31,7 @@ describe('scheduleStartupNotification', () => {
     releaseInitialReady!()
     await vi.waitFor(() => expect(deps.notifier!.send).toHaveBeenCalledWith(
       'telegram',
-      { botToken: 'bot-token', chatId: '-1001234567890' },
+      undefined,
       { text: EXPECTED_TEXT },
     ))
     expect(deps.logger?.info).toHaveBeenCalledWith('maestro-telegram: startup notification delivered')
@@ -66,27 +64,8 @@ describe('scheduleStartupNotification', () => {
     expect(() => scheduleStartupNotification(deps)).not.toThrow()
     await deps.initialReady()
     await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(deps.loadConfig).not.toHaveBeenCalled()
-  })
-
-  it('omits token lines when readToken is undefined', async () => {
-    const deps = makeDeps({ readToken: undefined })
-    scheduleStartupNotification(deps)
-    await vi.waitFor(() => expect(deps.notifier!.send).toHaveBeenCalledWith(
-      'telegram',
-      { botToken: 'bot-token', chatId: '-1001234567890' },
-      { text: EXPECTED_TEXT },
-    ))
-  })
-
-  it('omits token lines when readToken resolves to undefined', async () => {
-    const deps = makeDeps({ readToken: vi.fn().mockResolvedValue(undefined) })
-    scheduleStartupNotification(deps)
-    await vi.waitFor(() => expect(deps.notifier!.send).toHaveBeenCalledWith(
-      'telegram',
-      { botToken: 'bot-token', chatId: '-1001234567890' },
-      { text: EXPECTED_TEXT },
-    ))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(deps.readPin).not.toHaveBeenCalled()
   })
 
   it('supports lazy notifier provider', async () => {
@@ -95,7 +74,7 @@ describe('scheduleStartupNotification', () => {
     scheduleStartupNotification(deps)
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith(
       'telegram',
-      { botToken: 'bot-token', chatId: '-1001234567890' },
+      undefined,
       { text: EXPECTED_TEXT },
     ))
   })

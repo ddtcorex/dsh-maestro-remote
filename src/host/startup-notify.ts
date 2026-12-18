@@ -11,14 +11,12 @@ export interface NotifyDeliveryResult {
  * notifier plugin degrades to "no notifications" instead of blocking startup.
  */
 export interface NotifierLike {
-  send(providerId: string, target: Record<string, unknown>, message: { text: string }): Promise<NotifyDeliveryResult>
+  send(providerId: string, target: Record<string, unknown> | undefined, message: { text: string }): Promise<NotifyDeliveryResult>
 }
 
 export interface StartupNotifyDependencies {
   initialReady: () => Promise<void>
-  loadConfig: () => Promise<{ telegramBotToken?: string; telegramChatId?: string }>
   readPin: () => Promise<string>
-  readToken?: () => Promise<string | undefined>
   status: () => { running: boolean; publicUrl?: string; errorMessage?: string }
   /** Optional notifier service; when absent the startup update is skipped entirely. May be a lazy provider to handle service registration order. */
   notifier?: NotifierLike | (() => NotifierLike | undefined)
@@ -64,11 +62,10 @@ export function scheduleStartupNotification(dependencies: StartupNotifyDependenc
     const raw = dependencies.notifier
     const notifier = typeof raw === 'function' ? (raw as () => NotifierLike | undefined)() : raw
     if (notifier === undefined) return
-    const config = await dependencies.loadConfig()
     const pin = await dependencies.readPin()
     const delivery = await notifier.send(
       'telegram',
-      { botToken: config.telegramBotToken, chatId: config.telegramChatId },
+      undefined,
       {
         text: startupText({
           pin,

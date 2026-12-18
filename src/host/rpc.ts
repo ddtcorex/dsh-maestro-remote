@@ -128,10 +128,7 @@ export function createRpcHandler(deps: RpcDeps): (endpoint: string, payload: unk
           void Promise.resolve()
             .then(async () => {
               if (notifier === undefined) return undefined
-              const doc = await load()
-              const telegram = (doc.domains.notifier as { telegram?: { botToken?: string; chatId?: string } } | undefined)?.telegram
-              if (!telegram?.botToken || !telegram.chatId) return undefined
-              return notifier.send('telegram', { botToken: telegram.botToken, chatId: telegram.chatId }, { text: pinRotationText(pin) })
+              return notifier.send('telegram', undefined, { text: pinRotationText(pin) })
             })
             .then((delivery) => {
               if (!delivery) return

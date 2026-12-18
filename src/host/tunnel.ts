@@ -679,7 +679,6 @@ export function apply(ctx: Context): void {
   // optional notifier plugin is installed), deliver the protected "DSH web is ready" update.
   scheduleStartupNotification({
     initialReady: () => tunnelController.initialReady(),
-    loadConfig: () => loadUserConfig(),
     readPin,
     status: () => tunnelController.status(),
     notifier: () => ctx.get?.('maestroNotifier') as import('./startup-notify.js').NotifierLike | undefined,
