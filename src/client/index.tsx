@@ -2,9 +2,9 @@
  * dsh-maestro-remote — client bundle entry.
  *
  * Two modules share this bundle after absorbing dsh-maestro-patch:
- *   - the patch shim (viewport, apple-touch-icon, connection loopback, welcome),
- *     which must install its welcome prototype at load time, before anything
- *     else renders;
+ *   - the patch shim (viewport, apple-touch-icon, connection loopback),
+ *     which must install its patches at load time, before anything else
+ *     renders;
  *   - the `settings.section` id `maestro-remote` (order 31), Tunnel and LAN.
  *
  * Each apply is wrapped in its own try/catch so one broken surface cannot cost
