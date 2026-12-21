@@ -134,7 +134,7 @@ export function TunnelSettings(props: { rpcCall: RpcCall }) {
       React.createElement(
         'div',
         { 'data-remote-heading': '' },
-        React.createElement('h2', { 'data-remote-title': '' }, 'Tunnel and LAN access'),
+        React.createElement('h2', { 'data-remote-title': '' }, 'Maestro Remote'),
         React.createElement(
           'div',
           { 'data-remote-status': '' },

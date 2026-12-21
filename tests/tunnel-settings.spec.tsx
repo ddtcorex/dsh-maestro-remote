@@ -116,7 +116,7 @@ describe('TunnelSettings', () => {
     const { container } = render(<TunnelSettings rpcCall={rpc()} />)
 
     await waitFor(() => {
-      expect(screen.getByText('Tunnel and LAN access')).toBeInTheDocument()
+      expect(screen.getByText('Maestro Remote')).toBeInTheDocument()
     })
     expect(container.querySelector('[data-remote-pin]')).toBeInTheDocument()
     expect(container.querySelector('[data-remote-lan]')).toBeInTheDocument()
