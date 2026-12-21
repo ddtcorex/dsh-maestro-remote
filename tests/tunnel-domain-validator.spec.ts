@@ -21,7 +21,7 @@ import { describe, expect, it } from 'vitest'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { definedDomains, load, set } from '../src/host/vendor/store.js'
+import { definedDomains, load, set } from '../src/host/store.js'
 import { tunnelValidator } from '../src/host/tunnel-validator.js'
 import '../src/host/tunnel-validator.js'
 

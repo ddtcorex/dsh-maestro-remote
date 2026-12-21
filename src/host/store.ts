@@ -1,4 +1,3 @@
-// vendored from dsh-maestro-core store, sha256:c768d738995703a0b00e712f97ab8258d5fd4e1f6299b86a879da6303513e082
 import { homedir } from 'node:os'
 import { randomBytes } from 'node:crypto'
 import { dirname, join } from 'node:path'
@@ -27,7 +26,7 @@ const domainValidators = new Map<string, DomainValidator>()
  */
 interface FileSig { mtimeMs: number; ino: number; size: number }
 
-let cached: { key: string; doc: SettingsDoc; sig: FileSig | null } | null = null
+let cached: { key: string; doc: SettingsDoc; sig: FileSig | null; legacy: boolean } | null = null
 
 async function fileSig(path: string): Promise<FileSig | null> {
   try {
@@ -46,8 +45,28 @@ function resolveDshHome(explicit?: string): string {
   return explicit ?? process.env.DSH_HOME ?? join(homedir(), '.dsh')
 }
 
-function storePath(opts?: { dshHome?: string }): string {
-  return join(resolveDshHome(opts?.dshHome), 'dsh-maestro-config', 'settings.json')
+export const OWN_DOMAIN = 'tunnel'
+
+export function storePath(opts?: { dshHome?: string }): string {
+  return join(resolveDshHome(opts?.dshHome), 'dsh-maestro-remote', 'settings.json')
+}
+
+/** Retired shared settings file, read-only migration source; never written. */
+function legacyPath(path: string): string {
+  return join(dirname(dirname(path)), 'dsh-maestro-config', 'settings.json')
+}
+
+/** This plugin's domain from the retired shared file, or undefined. Never throws. */
+export async function legacyOwnDomain(path: string): Promise<unknown> {
+  try {
+    const parsed = JSON.parse(await readFile(legacyPath(path), 'utf8')) as {
+      domains?: Record<string, unknown>
+    }
+    const own = parsed?.domains?.[OWN_DOMAIN]
+    return own !== null && typeof own === 'object' && !Array.isArray(own) ? own : undefined
+  } catch {
+    return undefined
+  }
 }
 
 /** Register a validator for a domain you own. Writes to it are validated on every set(). */
@@ -150,15 +169,21 @@ function parseDoc(raw: string): SettingsDoc {
   return { version: 1, domains: (parsed.domains as Record<string, unknown>) ?? {} }
 }
 
-async function readDoc(path: string): Promise<SettingsDoc> {
+async function readDoc(path: string): Promise<{ doc: SettingsDoc; legacy: boolean }> {
   let raw: string
   try {
     raw = await readFile(path, 'utf8')
   } catch (err: any) {
-    if (err?.code === 'ENOENT') return { ...EMPTY_DOC, domains: {} }
+    if (err?.code === 'ENOENT') {
+      const own = await legacyOwnDomain(path)
+      return {
+        doc: own === undefined ? { ...EMPTY_DOC, domains: {} } : { version: 1, domains: { [OWN_DOMAIN]: own } },
+        legacy: own !== undefined,
+      }
+    }
     throw err
   }
-  return parseDoc(raw)
+  return { doc: parseDoc(raw), legacy: false }
 }
 
 function deepMerge(base: unknown, patch: unknown): unknown {
@@ -198,12 +223,22 @@ export async function load(opts?: { dshHome?: string }): Promise<SettingsDoc> {
   if (cached && cached.key === homeKey) {
     // One stat per load: out-of-band edits (other processes) must surface
     // without a restart.
-    const now = await fileSig(path)
-    if (now === null) return cached.doc // stat failed (vanished/locked) — serve stale, never break boot
-    if (sameSig(now, cached.sig)) return cached.doc
+    const nowNew = await fileSig(path)
+    if (!cached.legacy) {
+      if (nowNew === null) return cached.doc // stat failed (vanished/locked) — serve stale, never break boot
+      if (sameSig(nowNew, cached.sig)) return cached.doc
+    } else if (nowNew === null) {
+      const nowOld = await fileSig(legacyPath(path))
+      if (nowOld === null || sameSig(nowOld, cached.sig)) return cached.doc
+    }
   }
-  const doc = await readDoc(path)
-  cached = { key: homeKey, doc, sig: await fileSig(path) }
+  const { doc, legacy } = await readDoc(path)
+  cached = {
+    key: homeKey,
+    doc,
+    sig: await fileSig(legacy ? legacyPath(path) : path),
+    legacy,
+  }
   return doc
 }
 
@@ -220,7 +255,7 @@ export async function set(
   const path = storePath(opts)
   const key = resolveDshHome(opts?.dshHome)
   await withLock(path, async () => {
-    const doc = await readDoc(path)
+    const { doc } = await readDoc(path)
     const validator = domainValidators.get(domain)
     const merged = deepMerge(doc.domains[domain], patch)
     if (validator) {
@@ -229,7 +264,7 @@ export async function set(
     }
     doc.domains[domain] = merged
     await writeDocLocked(path, doc)
-    cached = { key, doc, sig: await fileSig(path) }
+    cached = { key, doc, sig: await fileSig(path), legacy: false }
   })
 }
 
@@ -252,7 +287,7 @@ export async function unset(
   const path = storePath(opts)
   const homeKey = resolveDshHome(opts?.dshHome)
   return withLock(path, async () => {
-    const doc = await readDoc(path)
+    const { doc } = await readDoc(path)
     const bucket = doc.domains[domain]
     if (typeof bucket !== 'object' || bucket === null || Array.isArray(bucket)) return false
     if (!(key in bucket)) return false
@@ -265,7 +300,7 @@ export async function unset(
     }
     doc.domains[domain] = next
     await writeDocLocked(path, doc)
-    cached = { key: homeKey, doc, sig: await fileSig(path) }
+    cached = { key: homeKey, doc, sig: await fileSig(path), legacy: false }
     return true
   })
 }
@@ -276,7 +311,7 @@ export function definedDomains(): string[] {
 }
 
 // ---------------------------------------------------------------------------
-// flat-key adapter map (read by the vendored consumers such as dsh-maestro-remote, not by core)
+// flat-key adapter map for this plugin's own tunnel domain
 // ---------------------------------------------------------------------------
 
 export const DOMAIN_KEY_MAP: Record<string, string> = {
@@ -292,8 +327,6 @@ export const DOMAIN_KEY_MAP: Record<string, string> = {
   lanHost: 'tunnel.lanHost',
   /** Login-cookie lifetime in hours for the remote PIN gate (0 = session cookie). */
   pinSessionTtlHours: 'tunnel.pinSessionTtlHours',
-  telegramBotToken: 'notifier.telegram.botToken',
-  telegramChatId: 'notifier.telegram.chatId',
 }
 
 /** Machine runtime state — never settings; owning adapters persist these in their own sidecar. */

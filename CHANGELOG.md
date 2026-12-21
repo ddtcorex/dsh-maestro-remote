@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The remote settings now live in this package's own file `~/.dsh/dsh-maestro-remote/settings.json` (domain `tunnel`), with a first-load migration of only the `tunnel` domain from the retired shared `~/.dsh/dsh-maestro-config/settings.json` (read-only; the old file is never written or deleted; an existing new file wins). The store is an ordinary source file (`src/host/store.ts`) instead of a vendored copy, keeps only the `tunnel.*` flat-key entries, and the vendored-store generator (`scripts/vendor-store.mjs`) is removed. Pinned by `tests/settings-migration.spec.ts` and `tests/independence.spec.ts`.
+
 ## [0.7.0] - 2026-12-18
 
 ### Breaking
