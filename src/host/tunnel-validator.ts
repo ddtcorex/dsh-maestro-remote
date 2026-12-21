@@ -1,4 +1,4 @@
-import { defineDomain, type DomainValidator } from './vendor/store.js'
+import { defineDomain, type DomainValidator } from './store.js'
 
 /** Cloudflare tunnel ids are UUIDs; a readable name is not one. */
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/

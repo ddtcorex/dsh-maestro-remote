@@ -5,7 +5,7 @@ import {
   RUNTIME_KEYS,
   readFlat,
   writeLegacyPatch,
-} from './vendor/store.js'
+} from './store.js'
 
 export interface MaestroUserConfig {
   tunnelMode?: 'quick' | 'named'
@@ -27,9 +27,6 @@ export interface MaestroUserConfig {
    * Read per login, so changing it needs no restart.
    */
   pinSessionTtlHours?: number
-  /** Telegram Bot API credentials for one-way notifications. */
-  telegramBotToken?: string
-  telegramChatId?: string
 }
 
 function resolveDshHome(dshHome?: string): string {
@@ -37,9 +34,11 @@ function resolveDshHome(dshHome?: string): string {
 }
 
 /**
- * Settings live in the SHARED namespaced store (`~/.dsh/dsh-maestro-config/settings.json`,
- * owned by dsh-maestro-core and embedded here at `src/host/vendor/store.ts`); this store is a thin adapter that
- * keeps the package's flat `MaestroUserConfig` API while delegating persistence.
+ * Settings live in this package's own namespaced store
+ * (`~/.dsh/dsh-maestro-remote/settings.json`, domain `tunnel`); this store is a
+ * thin adapter that keeps the package's flat `MaestroUserConfig` API while
+ * delegating persistence. On first load the `tunnel` domain is migrated from
+ * the retired shared `~/.dsh/dsh-maestro-config/settings.json` (read-only).
  * Machine runtime state (RUNTIME_KEYS) never enters settings — it stays in this
  * package's own sidecar so a settings edit can never silently flip tunnel state.
  */

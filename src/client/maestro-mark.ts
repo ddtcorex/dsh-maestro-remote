@@ -2,7 +2,7 @@
  * Maestro M logo — the react-free half of this package's copy.
  *
  * This is a verbatim copy of
- * `dsh-maestro-core/src/client/config/maestro-mark.ts`, which is the source of
+ * `dsh-maestro-supervisor/src/client/config/maestro-mark.ts`, which is the source of
  * record for the house pattern. The duplication is structural, not accidental:
  * every Maestro package declares its own `dsh.client` entry and builds its own
  * `lib/client.js`, so one plugin's client module cannot import another's.

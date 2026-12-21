@@ -11,7 +11,7 @@ import { createServer } from 'node:http'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { writeLegacyPatch } from '../src/host/vendor/store.js'
+import { writeLegacyPatch } from '../src/host/store.js'
 import { apply } from '../src/host/tunnel.ts'
 
 let home: string

@@ -19,14 +19,16 @@ and `maestro-patch` (the zero-fork patch shim absorbed from `dsh-maestro-patch`)
 
 ## Settings
 
-Config persists through the **embedded settings store**: a committed, hash-sealed copy of
-`dsh-maestro-core`'s store (`src/host/vendor/store.ts`), reading and writing the shared
-namespaced document `~/.dsh/dsh-maestro-config/settings.json` through a flat
-`MaestroUserConfig` adapter, see `src/host/config-store.ts`. This package does not depend on a
-published settings library. Machine runtime state
-(`lastTunnelRunning`) deliberately lives in this package's own sidecar
-(`~/.dsh/dsh-maestro-remote/runtime.json`) so editing settings can never silently flip
-tunnel state.
+Config persists through this package's **own settings store** (`src/host/store.ts`),
+reading and writing the namespaced document `~/.dsh/dsh-maestro-remote/settings.json`
+(domain `tunnel`) through a flat `MaestroUserConfig` adapter, see
+`src/host/config-store.ts`. On first load, when that file is absent, the store migrates
+only the `tunnel` domain from the retired shared `~/.dsh/dsh-maestro-config/settings.json`
+(read-only; the old file is never written or deleted) and an existing new file always
+wins. This package does not depend on a published settings library or on another
+`dsh-maestro-*` package. Machine runtime state (`lastTunnelRunning`) deliberately lives in
+this package's own sidecar (`~/.dsh/dsh-maestro-remote/runtime.json`) so editing settings
+can never silently flip tunnel state.
 
 ## Requirements
 

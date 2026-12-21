@@ -1,7 +1,7 @@
 /**
  * The Maestro M badge this package's settings header draws.
  *
- * A copy of `dsh-maestro-core/src/client/config/components/BrandMark.tsx`, for
+ * A copy of `dsh-maestro-supervisor/src/client/config/components/BrandMark.tsx`, for
  * the structural reason its own header explains: one plugin's client bundle
  * cannot import another's. The glyph and tile come from `./maestro-mark.ts`.
  */

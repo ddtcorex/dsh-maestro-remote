@@ -9,7 +9,7 @@
  * usable success: clients read `res.value`, so it answers every field with
  * `undefined` and renders an empty form that saves nothing.
  */
-import { load, set } from './vendor/store.js'
+import { load, set } from './store.js'
 import { pinRotationText } from './startup-notify.js'
 import { MAX_PIN_SESSION_TTL_HOURS } from './remote-proxy.js'
 
