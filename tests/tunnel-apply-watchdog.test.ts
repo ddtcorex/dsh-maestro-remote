@@ -297,6 +297,13 @@ describe('tunnel apply() login notification', () => {
     expect(warning).toContain('connection.trustedHosts')
     expect(warning).toContain('test.example.com')
     expect(ctx.logger.warn).toHaveBeenCalledWith(warning)
+
+    await vi.waitFor(() => expect(notifierSend).toHaveBeenCalledTimes(1))
+    const text = (notifierSend.mock.calls[0]?.[2] as { text: string }).text
+    expect(text).not.toContain('127.0.0.1:3082')
+    expect(text).not.toContain(TOKEN)
+    expect(text).toContain('Login link unavailable')
+    expect(text).toContain('web-runtime.publicUrl')
   })
 
   it('sets configWarning when no token entry exists and sends the linkless message', async () => {

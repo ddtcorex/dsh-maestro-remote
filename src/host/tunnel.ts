@@ -243,15 +243,16 @@ export function apply(ctx: Context): void {
     return findTokenLoginUrl(base, entries)
   }
 
-  function configWarningFor(hostname: string, base: string | undefined, loginUrl: string | undefined): string | undefined {
-    let originMatches = false
-    if (base !== undefined) {
-      try {
-        originMatches = new URL(base).origin === `https://${hostname}`
-      } catch {
-        originMatches = false
-      }
+  function originMatchesHostname(base: string | undefined, hostname: string): boolean {
+    if (base === undefined) return false
+    try {
+      return new URL(base).origin === `https://${hostname}`
+    } catch {
+      return false
     }
+  }
+
+  function configWarningFor(hostname: string, originMatches: boolean, loginUrl: string | undefined): string | undefined {
     if (originMatches && loginUrl !== undefined) return undefined
     return `The tunnel hostname is not the advertised URL. Set web-runtime.publicUrl to https://${hostname}/ and connection.trustedHosts to ${hostname} in the machine profile.`
   }
@@ -298,8 +299,12 @@ export function apply(ctx: Context): void {
         const handle = startNamedTunnel({ configPath, tunnelId: userConfig.tunnelId })
         const hostname = userConfig.tunnelHostname
         const base = advertisedBase()
-        const loginUrl = base === undefined ? undefined : collectLoginUrl(base)
-        const configWarning = configWarningFor(hostname, base, loginUrl)
+        const originMatches = originMatchesHostname(base, hostname)
+        // Only a token entry on the tunnel hostname is a usable login link; a
+        // loopback link means the profile still lacks publicUrl and the
+        // message should carry the profile hint instead.
+        const loginUrl = originMatches && base !== undefined ? collectLoginUrl(base) : undefined
+        const configWarning = configWarningFor(hostname, originMatches, loginUrl)
         if (configWarning !== undefined) ctx.logger?.warn?.(configWarning)
         current = { handle, url: `https://${hostname}`, disposeExit: watchExit(handle) }
         status = {

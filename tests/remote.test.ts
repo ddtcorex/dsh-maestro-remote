@@ -61,4 +61,11 @@ describe('named-tunnel-only plugin', () => {
     expect(rpc).not.toContain('rotatePin');
     expect(rpc).not.toContain('proxyStatus');
   });
+
+  it('plugin card description drops the retired PIN, LAN and quick claims', () => {
+    const locale = JSON.parse(readFileSync(resolve(root, 'locale/en.json'), 'utf8'));
+    const description = String(locale.meta?.description ?? '');
+    expect(description.trim()).not.toBe('');
+    expect(description).not.toMatch(/\bPIN\b|\bLAN\b|\bquick\b/i);
+  });
 });
