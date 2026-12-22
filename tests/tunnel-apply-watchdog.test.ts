@@ -21,7 +21,21 @@ vi.mock('node:child_process', async (importOriginal) => {
   return { ...actual, spawn: (...args: Array<unknown>) => mockSpawn(...args) }
 })
 
-import { apply } from '../src/host/tunnel.ts'
+import { apply as applyTunnel, inject } from '../src/host/tunnel.ts'
+
+/** Services a real host provides; Cordis throws when a fiber reads one it did not inject. */
+const HOST_SERVICES = ['webServer', 'webApp', 'connection', 'maestroNotifier']
+
+function apply(ctx: any): void {
+  applyTunnel(new Proxy(ctx, {
+    get(target, prop, receiver) {
+      if (typeof prop === 'string' && HOST_SERVICES.includes(prop) && !inject.includes(prop)) {
+        throw new Error(`cannot get property "${prop}" without inject`)
+      }
+      return Reflect.get(target, prop, receiver)
+    },
+  }))
+}
 
 const TUNNEL_ID = 'a6a31b92-1111-2222-3333-444455556666'
 const NAMED = {
@@ -144,6 +158,46 @@ describe('tunnel apply() self-healing', () => {
     vi.useRealTimers()
     await vi.waitFor(() => expect(mockSpawn).toHaveBeenCalledTimes(2))
     expect(provided.status().running).toBe(true)
+  })
+
+  it('kills the child when the start fails after the spawn', async () => {
+    await seedSettings(NAMED, { lastTunnelRunning: true })
+    ctx.emit = () => {}
+    ctx.logger.warn = vi.fn(() => { throw new Error('late failure') })
+    apply(ctx)
+    await provided.initialReady()
+
+    expect(provided.status()).toMatchObject({ running: false, phase: 'error' })
+    expect(children).toHaveLength(1)
+    expect(children[0].kill).toHaveBeenCalledTimes(1)
+    await provided.stop()
+  })
+
+  it('spawns nothing when stopped while the start is still reading its config', async () => {
+    await seedSettings(NAMED)
+    apply(ctx)
+    await provided.initialReady()
+    const starting = provided.start()
+    await provided.stop()
+    await starting
+
+    expect(mockSpawn).not.toHaveBeenCalled()
+    expect(provided.status()).toMatchObject({ running: false, phase: 'idle' })
+  })
+
+  it('waits for the plugin tree before restoring the tunnel', async () => {
+    await seedSettings(NAMED, { lastTunnelRunning: true })
+    let settle = () => {}
+    const settled = new Promise<void>((resolve) => { settle = resolve })
+    const get = ctx.get
+    ctx.get = (name: string) => (name === 'loader' ? { await: () => settled } : get(name))
+    apply(ctx)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(mockSpawn).not.toHaveBeenCalled()
+
+    settle()
+    await provided.initialReady()
+    expect(mockSpawn).toHaveBeenCalledTimes(1)
   })
 
   it('loads a legacy tunnel domain and starts the named tunnel on the webserver port', async () => {
