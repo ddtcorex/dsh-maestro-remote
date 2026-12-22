@@ -95,21 +95,8 @@ describe('TunnelSettings', () => {
     expect(call).not.toHaveBeenCalledWith('maestro.saveConfig', { tunnelHostname: expect.anything() })
   })
 
-  it('offers no control for PIN, PIN lifetime or LAN', async () => {
-    const { container } = render(<TunnelSettings rpcCall={rpc()} />)
-
-    await waitFor(() => {
-      expect(screen.getByText('Public hostname')).toBeInTheDocument()
-    })
-    expect(container.querySelector('[data-remote-pin]')).not.toBeInTheDocument()
-    expect(container.querySelector('[data-remote-lan]')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText(/PIN/i)).not.toBeInTheDocument()
-    expect(screen.queryByLabelText(/LAN/i)).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Rotate/i })).not.toBeInTheDocument()
-  })
-
-  it('calls only the remaining configuration and tunnel endpoints', async () => {
-    const call = rpc({ 'maestro.getPin': () => { throw new Error('must not be requested') } })
+  it('calls only the tunnel configuration endpoints', async () => {
+    const call = rpc()
     render(<TunnelSettings rpcCall={call} />)
 
     await waitFor(() => {
@@ -120,7 +107,6 @@ describe('TunnelSettings', () => {
     for (const endpoint of call.calls) {
       expect(ALLOWED_ENDPOINTS, `unexpected endpoint ${endpoint}`).toContain(endpoint)
     }
-    expect(call.calls).not.toContain('maestro.getPin')
   })
 
   it('names the machine profile in the hostname hint', async () => {
@@ -132,16 +118,6 @@ describe('TunnelSettings', () => {
     expect(
       screen.getByText('Named tunnel hostname; it must equal the advertised URL in the machine profile.'),
     ).toBeInTheDocument()
-  })
-
-  it('never offers the machine-local fields', async () => {
-    render(<TunnelSettings rpcCall={rpc()} />)
-
-    await waitFor(() => {
-      expect(screen.getByText('Public hostname')).toBeInTheDocument()
-    })
-    expect(screen.queryByLabelText(/lanPort/i)).not.toBeInTheDocument()
-    expect(screen.queryByLabelText(/lanHost/i)).not.toBeInTheDocument()
   })
 
   it('draws the house pattern: badged header, status line, two-column rows', async () => {

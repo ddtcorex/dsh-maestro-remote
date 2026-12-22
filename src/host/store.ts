@@ -26,7 +26,7 @@ const domainValidators = new Map<string, DomainValidator>()
  */
 interface FileSig { mtimeMs: number; ino: number; size: number }
 
-let cached: { key: string; doc: SettingsDoc; sig: FileSig | null; legacy: boolean } | null = null
+let cached: { key: string; doc: SettingsDoc; sig: FileSig | null } | null = null
 
 async function fileSig(path: string): Promise<FileSig | null> {
   try {
@@ -49,24 +49,6 @@ export const OWN_DOMAIN = 'tunnel'
 
 export function storePath(opts?: { dshHome?: string }): string {
   return join(resolveDshHome(opts?.dshHome), 'dsh-maestro-remote', 'settings.json')
-}
-
-/** Retired shared settings file, read-only migration source; never written. */
-function legacyPath(path: string): string {
-  return join(dirname(dirname(path)), 'dsh-maestro-config', 'settings.json')
-}
-
-/** This plugin's domain from the retired shared file, or undefined. Never throws. */
-export async function legacyOwnDomain(path: string): Promise<unknown> {
-  try {
-    const parsed = JSON.parse(await readFile(legacyPath(path), 'utf8')) as {
-      domains?: Record<string, unknown>
-    }
-    const own = parsed?.domains?.[OWN_DOMAIN]
-    return own !== null && typeof own === 'object' && !Array.isArray(own) ? own : undefined
-  } catch {
-    return undefined
-  }
 }
 
 /** Register a validator for a domain you own. Writes to it are validated on every set(). */
@@ -169,21 +151,15 @@ function parseDoc(raw: string): SettingsDoc {
   return { version: 1, domains: (parsed.domains as Record<string, unknown>) ?? {} }
 }
 
-async function readDoc(path: string): Promise<{ doc: SettingsDoc; legacy: boolean }> {
+async function readDoc(path: string): Promise<SettingsDoc> {
   let raw: string
   try {
     raw = await readFile(path, 'utf8')
   } catch (err: any) {
-    if (err?.code === 'ENOENT') {
-      const own = await legacyOwnDomain(path)
-      return {
-        doc: own === undefined ? { ...EMPTY_DOC, domains: {} } : { version: 1, domains: { [OWN_DOMAIN]: own } },
-        legacy: own !== undefined,
-      }
-    }
+    if (err?.code === 'ENOENT') return { ...EMPTY_DOC, domains: {} }
     throw err
   }
-  return { doc: parseDoc(raw), legacy: false }
+  return parseDoc(raw)
 }
 
 function deepMerge(base: unknown, patch: unknown): unknown {
@@ -224,21 +200,11 @@ export async function load(opts?: { dshHome?: string }): Promise<SettingsDoc> {
     // One stat per load: out-of-band edits (other processes) must surface
     // without a restart.
     const nowNew = await fileSig(path)
-    if (!cached.legacy) {
-      if (nowNew === null) return cached.doc // stat failed (vanished/locked) — serve stale, never break boot
-      if (sameSig(nowNew, cached.sig)) return cached.doc
-    } else if (nowNew === null) {
-      const nowOld = await fileSig(legacyPath(path))
-      if (nowOld === null || sameSig(nowOld, cached.sig)) return cached.doc
-    }
+    if (nowNew === null) return cached.doc // stat failed (vanished/locked) — serve stale, never break boot
+    if (sameSig(nowNew, cached.sig)) return cached.doc
   }
-  const { doc, legacy } = await readDoc(path)
-  cached = {
-    key: homeKey,
-    doc,
-    sig: await fileSig(legacy ? legacyPath(path) : path),
-    legacy,
-  }
+  const doc = await readDoc(path)
+  cached = { key: homeKey, doc, sig: await fileSig(path) }
   return doc
 }
 
@@ -255,7 +221,7 @@ export async function set(
   const path = storePath(opts)
   const key = resolveDshHome(opts?.dshHome)
   await withLock(path, async () => {
-    const { doc } = await readDoc(path)
+    const doc = await readDoc(path)
     const validator = domainValidators.get(domain)
     const merged = deepMerge(doc.domains[domain], patch)
     if (validator) {
@@ -264,7 +230,7 @@ export async function set(
     }
     doc.domains[domain] = merged
     await writeDocLocked(path, doc)
-    cached = { key, doc, sig: await fileSig(path), legacy: false }
+    cached = { key, doc, sig: await fileSig(path) }
   })
 }
 
@@ -287,7 +253,7 @@ export async function unset(
   const path = storePath(opts)
   const homeKey = resolveDshHome(opts?.dshHome)
   return withLock(path, async () => {
-    const { doc } = await readDoc(path)
+    const doc = await readDoc(path)
     const bucket = doc.domains[domain]
     if (typeof bucket !== 'object' || bucket === null || Array.isArray(bucket)) return false
     if (!(key in bucket)) return false
@@ -300,7 +266,7 @@ export async function unset(
     }
     doc.domains[domain] = next
     await writeDocLocked(path, doc)
-    cached = { key: homeKey, doc, sig: await fileSig(path), legacy: false }
+    cached = { key: homeKey, doc, sig: await fileSig(path) }
     return true
   })
 }
@@ -342,8 +308,8 @@ export interface DomainWrite {
   patch: Record<string, unknown>
 }
 
-/** Route a flat legacy-keyed patch into per-domain writes; runtime keys are skipped. */
-export function splitLegacyPatch(patch: Record<string, unknown>): DomainWrite[] {
+/** Route a flat-keyed patch into per-domain writes; runtime keys are skipped. */
+export function splitFlatPatch(patch: Record<string, unknown>): DomainWrite[] {
   const byDomain = new Map<string, Record<string, unknown>>()
   for (const [key, value] of Object.entries(patch)) {
     if (RUNTIME_KEYS.includes(key)) continue
@@ -357,17 +323,17 @@ export function splitLegacyPatch(patch: Record<string, unknown>): DomainWrite[] 
   return [...byDomain].map(([domain, patch]) => ({ domain, patch }))
 }
 
-/** Write a flat legacy-keyed patch through the domain store (multiple atomic set()s). */
-export async function writeLegacyPatch(
+/** Write a flat-keyed patch through the domain store (multiple atomic set()s). */
+export async function writeFlatPatch(
   patch: Record<string, unknown>,
   opts?: { dshHome?: string },
 ): Promise<void> {
-  for (const { domain, patch: group } of splitLegacyPatch(patch)) {
+  for (const { domain, patch: group } of splitFlatPatch(patch)) {
     await set(domain, group, opts)
   }
 }
 
-/** Inverse view: domains flattened back into legacy key names (undefined keys omitted). */
+/** Inverse view: domains flattened back into key names (undefined keys omitted). */
 export async function readFlat(opts?: { dshHome?: string }): Promise<Record<string, unknown>> {
   const doc = await load(opts)
   const flat: Record<string, unknown> = {}

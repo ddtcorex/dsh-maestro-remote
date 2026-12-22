@@ -165,7 +165,7 @@ export const name = 'maestro-tunnel'
 export const inject = ['webServer', 'webApp']
 
 const MISSING_NAMED_CONFIG_MESSAGE =
-  'Named tunnel requires tunnelId, tunnelCredentialsFile and tunnelHostname — quick tunnels are not supported; run `cloudflared tunnel login` then `cloudflared tunnel create <name>` once, then save those values.'
+  'Named tunnel requires tunnelId, tunnelCredentialsFile and tunnelHostname — run `cloudflared tunnel login` then `cloudflared tunnel create <name>` once, then save those values.'
 
 export function apply(ctx: Context): void {
   let current: { handle: NamedTunnelHandle; url: string; disposeExit: () => void } | undefined

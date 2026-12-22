@@ -11,8 +11,7 @@ const bad = (error: string): { ok: false; error: string } => ({ ok: false, error
  * `defineDomain` receives the domain as it will be AFTER the patch is merged,
  * so every key is optional here and an absent key is never an error — only a
  * present key of the wrong shape is. Keys this plugin does not own are left
- * alone: another writer's value must not be rejected by these rules, and old
- * proxy/PIN/LAN keys already in a settings file stay untouched and load fine.
+ * alone: another writer's value must not be rejected by these rules.
  */
 export const tunnelValidator: DomainValidator = {
   parse(value: unknown) {
