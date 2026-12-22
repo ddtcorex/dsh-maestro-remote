@@ -2,7 +2,7 @@
   "name": "@ddtcorex/dsh-maestro-remote",
   "private": false,
   "version": "0.8.0",
-  "description": "Maestro remote: tunnel, remote proxy and PIN for DeepSeek Harness",
+  "description": "Maestro remote: named Cloudflare tunnel for DeepSeek Harness",
   "icon": "assets/icon.svg",
   "license": "MIT",
   "repository": {
@@ -29,7 +29,6 @@
   "files": [
     "lib",
     "src",
-    "client",
     "cordis.patch.yml",
     "README.md",
     "assets",
@@ -37,11 +36,9 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json && tsc -p tsconfig.client.json && node scripts/build-client.mjs",
-    "build:client": "node client/build.mjs",
-    "prepublishOnly": "pnpm run build && pnpm run build:client",
+    "prepublishOnly": "pnpm run build",
     "verify": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json --noEmit",
-    "test": "NODE_ENV=test vitest run",
-    "build:client:strict": "node client/build.mjs --require"
+    "test": "NODE_ENV=test vitest run"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "~4.2.0",

@@ -1,21 +1,59 @@
 # @ddtcorex/dsh-maestro-remote
 
 Remote access plugin for the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness):
-a Cloudflare tunnel (quick or named) plus a LAN remote proxy so a DSH session can be reached
-from outside the machine, gated by a second PIN (PIN-only).
+it runs a named Cloudflare tunnel so a DSH session can be reached from outside the machine
+through DSH 0.3.x **native remote access**.
 
 Part of the Maestro Harness suite (`dsh-maestro-*`). Three Cordis patch rows:
-`dsh-maestro-remote-rpc` (loopback RPC), `dsh-maestro-tunnel` (the tunnel and LAN proxy provider)
-and `maestro-patch` (the zero-fork patch shim absorbed from `dsh-maestro-patch`).
+`dsh-maestro-remote-rpc` (loopback RPC), `dsh-maestro-tunnel` (the named tunnel provider)
+and `maestro-patch` (the host BlockAssembler restore patch).
 
 ## What it provides
 
-- **Tunnel lifecycle** (`maestroTunnel` service): start/stop/status of a cloudflared
-  quick tunnel or a named tunnel with a single ingress to the PIN-gated remote proxy (only the
-  PWA manifest is served without the PIN); auto-restore of a previously running named tunnel
-  on boot.
-- **Remote proxy**: request handler for the tunnel target with PIN auth
-  (constant-time comparison), reloadable config.
+- **Named tunnel lifecycle** (`maestroTunnel` service): start/stop/status of a cloudflared
+  named tunnel with a single ingress to the `dsh web` port, auto-restore of a previously
+  running tunnel on boot, and a Settings section (hostname, status, Start/Stop, Refresh).
+- **Startup notification**: when the tunnel is ready (boot restore or manual Start), the
+  optional `dsh-maestro-notifier` plugin sends the native token login URL over Telegram.
+
+## Native setup
+
+Access, sign-in and device pairing come from DSH native remote access; the plugin does not
+run a proxy, a PIN gate or a LAN listener. Local access stays loopback; other devices use
+the tunnel.
+
+1. Point the named tunnel ingress at the `dsh web` port (3082 on the harness machines):
+
+   ```yaml
+   tunnel: <tunnel-id>
+   credentials-file: <path-to-credentials.json>
+   ingress:
+     - hostname: dsh.example.com
+       service: http://127.0.0.1:3082
+     - service: http_status:404
+   ```
+
+2. In the machine profile (`~/.dsh/profiles/web/cordis.patch.yml`), advertise the tunnel
+   hostname and trust it:
+
+   ```yaml
+   - id: web-runtime
+     config:
+       publicUrl: https://dsh.example.com/
+   - id: connection
+     config:
+       trustedHosts:
+         - dsh.example.com
+   ```
+
+   Restate the row's other keys when editing the profile. Without `publicUrl` and
+   `trustedHosts`, the tunnel hostname is not trusted and the Settings card reports the
+   missing configuration.
+
+3. The plugin reads the native launch-token login link from the host's `webserver/entry-url`
+   entries and sends it in the tunnel-ready Telegram message. The token is never logged,
+   persisted or written to the plugin settings store; it stays valid until `dsh web`
+   restarts.
 
 ## Settings
 
@@ -29,6 +67,10 @@ wins. This package does not depend on a published settings library or on another
 `dsh-maestro-*` package. Machine runtime state (`lastTunnelRunning`) deliberately lives in
 this package's own sidecar (`~/.dsh/dsh-maestro-remote/runtime.json`) so editing settings
 can never silently flip tunnel state.
+
+Retired settings keys (`mode`, `proxyPort`, `proxyHost`, `lanPort`, `lanHost`,
+`lanPinEnabled`, `pinSessionTtlHours`) already present in an existing settings file are
+ignored and left untouched.
 
 ## Requirements
 
@@ -53,14 +95,6 @@ To get an exact release instead of whatever the package manager resolves, pin it
 Installed with `link:` from a checkout? After every `git pull`, run `pnpm install && pnpm build`
 (`lib/` is gitignored) and restart `dsh web`.
 
-## Putting the PIN in front of a tunnel
-
-The proxy listens on port `3081` by default (`proxyPort` in the settings store; it walks up
-to 9 ports if that one is busy). A named tunnel whose ingress still points at the raw
-`dsh web` port bypasses the PIN, so point the tunnel `service:` at the proxy port instead.
-The 8-digit PIN lives in `~/.dsh/dsh-maestro-remote/pin` (created on first use); rotate it
-from Settings > Maestro Remote. The PIN cookie lifetime is `pinSessionTtlHours`.
-
 ## Development
 
 ```sh
@@ -70,8 +104,8 @@ pnpm test     # vitest run
 pnpm build    # tsc host + tsc client + esbuild bundle -> lib/ and lib/client.js
 ```
 
-A tunnel change must be validated live (real start/stop + proxy round-trip), not just by unit
-tests — see AGENTS.md.
+A tunnel change must be validated live (real tunnel start/stop and native sign-in through
+the tunnel hostname), not just by unit tests — see AGENTS.md.
 
 ## License
 

@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRpcHandler, RPC_CHANNEL } from '../src/host/rpc.js'
+import { resetForTests } from '../src/host/store.js'
 
 /**
  * These endpoints are served by this package's own `maestroTunnel`
@@ -15,36 +16,29 @@ import { createRpcHandler, RPC_CHANNEL } from '../src/host/rpc.js'
 
 let home: string
 let realHome: string | undefined
-let sent: Array<{ text: unknown }>
 
 function deps() {
   const maestroTunnel = {
-    status: vi.fn(() => ({ status: 'running' })),
-    start: vi.fn(async () => ({ status: 'running' })),
-    stop: vi.fn(async () => ({ status: 'stopped' })),
-    proxyStatus: vi.fn(() => ({ running: true, port: 3080 })),
-    reloadConfig: vi.fn(async () => {}),
+    status: vi.fn(() => ({ running: true, phase: 'ready' })),
+    start: vi.fn(async () => ({ running: true, phase: 'ready' })),
+    stop: vi.fn(async () => ({ running: false, phase: 'idle' })),
     initialReady: vi.fn(async () => {}),
-    getPin: vi.fn(async () => '11112222'),
-    rotatePin: vi.fn(async () => '33334444'),
-    getLanPin: vi.fn(async () => '55556666'),
-    rotateLanPin: vi.fn(async () => '77778888'),
   }
-  const notifier = { send: vi.fn(async () => ({ sent: true })) }
-  const handler = createRpcHandler({ tunnel: maestroTunnel as never, notifier: notifier as never, logger: { info: vi.fn(), warn: vi.fn() } })
-  return { handler, maestroTunnel, notifier }
+  const handler = createRpcHandler({ tunnel: maestroTunnel as never })
+  return { handler, maestroTunnel }
 }
 
 beforeEach(() => {
   realHome = process.env.DSH_HOME
   home = mkdtempSync(join(tmpdir(), 'remote-rpc-'))
   process.env.DSH_HOME = home
-  sent = []
+  resetForTests()
 })
 afterEach(() => {
   if (realHome === undefined) delete process.env.DSH_HOME
   else process.env.DSH_HOME = realHome
   rmSync(home, { recursive: true, force: true })
+  resetForTests()
 })
 
 describe('the RpcResult envelope', () => {
@@ -53,7 +47,7 @@ describe('the RpcResult envelope', () => {
     const res: any = await handler('maestro.status', {})
     expect(res.ok).toBe(true)
     expect(res).toHaveProperty('value')
-    expect(res.value).toEqual({ status: 'running' })
+    expect(res.value).toEqual({ running: true, phase: 'ready' })
   })
 
   it('answers an unknown endpoint with ok:false and a message', async () => {
@@ -76,98 +70,65 @@ describe('the RpcResult envelope', () => {
   })
 })
 
-describe('tunnel and proxy endpoints', () => {
-  it('delegates status, start, stop and proxyStatus to the tunnel service', async () => {
+describe('tunnel endpoints', () => {
+  it('delegates status, start and stop to the tunnel service', async () => {
     const { handler, maestroTunnel } = deps()
     await handler('maestro.status', {})
     await handler('maestro.tunnelStart', {})
     await handler('maestro.tunnelStop', {})
-    const proxy: any = await handler('maestro.proxyStatus', {})
     expect(maestroTunnel.status).toHaveBeenCalled()
     expect(maestroTunnel.start).toHaveBeenCalled()
     expect(maestroTunnel.stop).toHaveBeenCalled()
-    expect(proxy.value).toEqual({ running: true, port: 3080 })
   })
 })
 
-describe('PIN endpoints', () => {
-  it('getPin returns the service value, not a hardcoded one', async () => {
+describe('removed remote-access endpoints', () => {
+  it('answers unknown endpoint for every PIN, LAN and proxy endpoint', async () => {
     const { handler } = deps()
-    const res: any = await handler('maestro.getPin', {})
-    expect(res.value).toEqual({ pin: '11112222' })
-  })
-
-  it('rotatePin returns the rotated value and notifies once', async () => {
-    const { handler, maestroTunnel, notifier } = deps()
-    const res: any = await handler('maestro.rotatePin', {})
-    expect(maestroTunnel.rotatePin).toHaveBeenCalled()
-    expect(res.value).toEqual({ pin: '33334444' })
-    await new Promise((r) => setTimeout(r, 10))
-    expect(notifier.send).toHaveBeenCalledTimes(1)
-    expect(notifier.send).toHaveBeenCalledWith('telegram', undefined, { text: expect.stringContaining('33334444') })
-  })
-
-  it('keeps the rotation successful when the notifier is absent or unconfigured', async () => {
-    // Delivery is deliberately detached: a slow or missing notifier must not
-    // make an explicit security operation appear to fail.
-    const handler = createRpcHandler({ tunnel: deps().maestroTunnel as never, notifier: undefined, logger: { info: vi.fn(), warn: vi.fn() } })
-    const res: any = await handler('maestro.rotatePin', {})
-    expect(res.ok).toBe(true)
-    expect(res.value).toEqual({ pin: '33334444' })
-  })
-
-  it('lanPin.rotate delegates to rotateLanPin', async () => {
-    const { handler, maestroTunnel } = deps()
-    const res: any = await handler('maestro.lanPin.rotate', {})
-    expect(maestroTunnel.rotateLanPin).toHaveBeenCalled()
-    expect(res.value).toEqual({ pin: '77778888' })
-  })
-
-  it('lanPin.status reports disabled without generating a PIN', async () => {
-    const { handler, maestroTunnel } = deps()
-    const res: any = await handler('maestro.lanPin.status', {})
-    expect(res.value).toEqual({ enabled: false })
-    // The gate is opt-in, so an untouched install must not mint a PIN on read.
-    expect(maestroTunnel.getLanPin).not.toHaveBeenCalled()
-  })
-
-  it('lanPin.status reads the PIN once the gate is on', async () => {
-    const { handler, maestroTunnel } = deps()
-    await handler('maestro.saveConfig', { lanPinEnabled: true })
-    maestroTunnel.getLanPin.mockClear()
-    const res: any = await handler('maestro.lanPin.status', {})
-    expect(maestroTunnel.getLanPin).toHaveBeenCalled()
-    expect(res.value).toEqual({ enabled: true, pin: '55556666' })
-  })
-
-  it('lanPin.setEnabled persists the gate and reloads the proxy', async () => {
-    const { handler, maestroTunnel } = deps()
-    const res: any = await handler('maestro.lanPin.setEnabled', { enabled: true })
-    expect(res.value).toEqual({ enabled: true })
-    expect(maestroTunnel.reloadConfig).toHaveBeenCalled()
+    for (const endpoint of [
+      'maestro.getPin',
+      'maestro.rotatePin',
+      'maestro.lanPin.status',
+      'maestro.lanPin.setEnabled',
+      'maestro.lanPin.rotate',
+      'maestro.proxyStatus',
+    ]) {
+      const res: any = await handler(endpoint, {})
+      expect(res.ok, `${endpoint} must not exist`).toBe(false)
+      expect(res.error, endpoint).toMatch(/unknown endpoint/)
+    }
   })
 })
+
 describe('maestro.saveConfig key names', () => {
-  it('accepts the nested domain keys getConfig answers', async () => {
+  it('accepts the named tunnel keys', async () => {
     const { handler } = deps()
-    // `maestro.getConfig` answers the raw `domains.tunnel`, so a save has to
-    // speak the same vocabulary. The whitelist listed the store's FLAT aliases
-    // for the four keys whose flat and nested names differ, so a client that
-    // answered `hostname` was rejected and one that sent `tunnelHostname`
-    // wrote a key nothing reads back.
-    for (const key of ['hostname', 'mode', 'id', 'credentialsFile'] as const) {
-      const res: any = await handler('maestro.saveConfig', { [key]: 'x' })
+    const values: Record<string, string> = {
+      id: 'a6a31b92-1111-2222-3333-444455556666',
+      credentialsFile: '/home/user/.cloudflared/a6a31b92.json',
+      hostname: 'host.example.com',
+    }
+    for (const [key, value] of Object.entries(values)) {
+      const res: any = await handler('maestro.saveConfig', { [key]: value })
       expect(res.ok, `${key} must be accepted`).toBe(true)
+    }
+    const read: any = await handler('maestro.getConfig', {})
+    expect(read.value).toMatchObject(values)
+  })
+
+  it('refuses the retired proxy, PIN and mode settings keys', async () => {
+    const { handler } = deps()
+    for (const key of ['mode', 'proxyPort', 'lanPinEnabled', 'pinSessionTtlHours'] as const) {
+      const res: any = await handler('maestro.saveConfig', { [key]: 'x' })
+      expect(res.ok, `${key} must be refused`).toBe(false)
+      expect(res.error, key).toMatch(/Unknown settings key/)
     }
   })
 
   it('rejects a key the tunnel never reads, rather than storing it silently', async () => {
     const { handler } = deps()
-    // The flat aliases are how readFlat SPELLS the nested keys; accepting them
-    // here stored `domains.tunnel.tunnelHostname`, which nothing reads.
     const res: any = await handler('maestro.saveConfig', { tunnelHostname: 'host.example.com' })
     expect(res.ok).toBe(false)
-    // `fail` answers a plain string, not the DSH RPC error envelope.
     expect(res.error).toMatch(/Unknown settings key/)
   })
 
