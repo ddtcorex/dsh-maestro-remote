@@ -8,7 +8,7 @@ import './tunnel-validator.js';
 export { RPC_CHANNEL };
 
 /**
- * The tunnel, proxy and PIN endpoints.
+ * The tunnel endpoints.
  *
  * These endpoints are served here by the `maestroTunnel` service the sibling
  * row provides.

@@ -14,8 +14,8 @@ body:
       label: Area
       options:
         - Tunnel / cloudflared
-        - Remote proxy / networking
-        - PIN auth / notifications
+        - Native remote access / login link
+        - Notifications / Telegram
         - Cordis plugin (host / client / DSH preset)
         - Documentation / DX
         - Other
