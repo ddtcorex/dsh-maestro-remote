@@ -1,0 +1,3 @@
+{
+  "verify": ["pnpm build", "pnpm verify", "pnpm test"]
+}
