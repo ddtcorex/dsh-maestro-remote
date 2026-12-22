@@ -160,7 +160,9 @@ export const name = 'maestro-tunnel'
 // shifted maestro-tunnel's load order relative to the optional
 // maestro-notifier service and made the startup Telegram notification stop
 // firing.
-export const inject = ['webServer']
+// 'webApp' must be declared: Cordis throws when a fiber reads a service it did
+// not inject, and the login link needs the advertised URL.
+export const inject = ['webServer', 'webApp']
 
 const MISSING_NAMED_CONFIG_MESSAGE =
   'Named tunnel requires tunnelId, tunnelCredentialsFile and tunnelHostname — quick tunnels are not supported; run `cloudflared tunnel login` then `cloudflared tunnel create <name>` once, then save those values.'
@@ -173,6 +175,7 @@ export function apply(ctx: Context): void {
   let starting: Promise<TunnelStatus> | undefined
   /** Aborts an in-flight start; stop() uses this so a half-started tunnel dies. */
   let startAbort: AbortController | undefined
+  let disposed = false
 
   /**
    * Self-healing: the boot-time restore runs once, but a child that dies
@@ -209,6 +212,10 @@ export function apply(ctx: Context): void {
   }
 
   const initialReady = (async () => {
+    // The login link and the notifier come from sibling rows, so the restore
+    // waits for the whole tree, as the host's own launch URL print does.
+    await Promise.resolve((ctx as any).get?.('loader')?.await?.()).catch(() => {})
+    if (disposed) return
     await maybeAutoRestore(await loadUserConfig())
   })()
 
@@ -224,10 +231,8 @@ export function apply(ctx: Context): void {
   }
 
   function advertisedBase(): string | undefined {
-    const webApp = (ctx as any).webApp ?? (ctx as any).get?.('webApp')
-    if (typeof webApp?.getAdvertisedUrl !== 'function') return undefined
     try {
-      return String(webApp.getAdvertisedUrl())
+      return String((ctx as any).webApp.getAdvertisedUrl())
     } catch {
       return undefined
     }
@@ -282,7 +287,9 @@ export function apply(ctx: Context): void {
     startAbort = abort
     const attempt: Promise<TunnelStatus> = (async () => {
       const userConfig = await loadUserConfig()
+      if (abort.signal.aborted) return status
       status = { running: false, phase: 'starting' }
+      let spawned: NamedTunnelHandle | undefined
       try {
         if (userConfig.tunnelId === undefined || userConfig.tunnelCredentialsFile === undefined || userConfig.tunnelHostname === undefined) {
           throw new Error(MISSING_NAMED_CONFIG_MESSAGE)
@@ -296,7 +303,9 @@ export function apply(ctx: Context): void {
           hostname: userConfig.tunnelHostname,
           port,
         })
-        const handle = startNamedTunnel({ configPath, tunnelId: userConfig.tunnelId })
+        // A stop() or teardown during the awaits above must not leave a child behind.
+        abort.signal.throwIfAborted()
+        const handle = spawned = startNamedTunnel({ configPath, tunnelId: userConfig.tunnelId })
         const hostname = userConfig.tunnelHostname
         const base = advertisedBase()
         const originMatches = originMatchesHostname(base, hostname)
@@ -327,6 +336,7 @@ export function apply(ctx: Context): void {
           })
         }
       } catch (err) {
+        if (spawned !== undefined && current?.handle !== spawned) spawned.kill()
         if (!abort.signal.aborted) {
           status = { running: false, phase: 'error', errorMessage: err instanceof Error ? err.message : String(err) }
           watchdog.notifyDown()
@@ -370,6 +380,7 @@ export function apply(ctx: Context): void {
   }
 
   ctx.effect(() => async () => {
+    disposed = true
     startAbort?.abort()
     starting = undefined
     watchdog.dispose()
