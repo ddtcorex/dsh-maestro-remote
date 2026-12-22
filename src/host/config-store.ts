@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import {
   RUNTIME_KEYS,
   readFlat,
-  writeLegacyPatch,
+  writeFlatPatch,
 } from './store.js'
 
 export interface MaestroUserConfig {
@@ -22,10 +22,9 @@ function resolveDshHome(dshHome?: string): string {
  * Settings live in this package's own namespaced store
  * (`~/.dsh/dsh-maestro-remote/settings.json`, domain `tunnel`); this store is a
  * thin adapter that keeps the package's flat `MaestroUserConfig` API while
- * delegating persistence. On first load the `tunnel` domain is migrated from
- * the retired shared `~/.dsh/dsh-maestro-config/settings.json` (read-only).
- * Machine runtime state (RUNTIME_KEYS) never enters settings — it stays in this
- * package's own sidecar so a settings edit can never silently flip tunnel state.
+ * delegating persistence. Machine runtime state (RUNTIME_KEYS) never enters
+ * settings — it stays in this package's own sidecar so a settings edit can
+ * never silently flip tunnel state.
  */
 function runtimeStatePath(dshHome?: string): string {
   return join(resolveDshHome(dshHome), 'dsh-maestro-remote', 'runtime.json')
@@ -66,7 +65,7 @@ export async function saveUserConfig(patch: MaestroUserConfig, dshHome?: string)
     else settingsPatch[key] = value
   }
   if (Object.keys(settingsPatch).length > 0) {
-    await writeLegacyPatch(settingsPatch, { dshHome })
+    await writeFlatPatch(settingsPatch, { dshHome })
   }
   if (Object.keys(runtimePatch).length > 0) {
     await mergeRuntimeState(runtimePatch, dshHome)

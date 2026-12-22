@@ -17,8 +17,8 @@ Part of the Maestro Harness suite. Host half + client half (settings/slot UI).
 - `src/host/startup-notify.ts` — sends the protected "DSH web is ready" update with the native token login URL via the optional `maestroNotifier` service (published by `@ddtcorex/dsh-maestro-notifier`); transport only — delivery goes through the pluggable provider registry.
 - `src/host/login-url.ts` — pure lookup of the native launch-token entry from `webserver/entry-url`.
 - `src/host/config-store.ts`: flat `MaestroUserConfig` adapter over the package's own store, plus the runtime sidecar for `lastTunnelRunning`.
-- `src/host/store.ts`: this package's own settings store (domain `tunnel`, flat-key map for `tunnel.*` plus `RUNTIME_KEYS`). Its document is `~/.dsh/dsh-maestro-remote/settings.json`; on first load it migrates only the `tunnel` domain from the retired shared `~/.dsh/dsh-maestro-config/settings.json` (read-only, never written or deleted; an existing new file wins). Pinned by `tests/settings-migration.spec.ts` and `tests/independence.spec.ts`.
-- `src/host/tunnel-validator.ts`: validates the `tunnel` domain (`id`, `hostname`, `credentialsFile`); retired proxy/PIN/LAN keys are ignored so a legacy file still loads.
+- `src/host/store.ts`: this package's own settings store (domain `tunnel`, flat-key map for `tunnel.*` plus `RUNTIME_KEYS`). Its document is `~/.dsh/dsh-maestro-remote/settings.json`; it reads and writes only that file. Pinned by `tests/independence.spec.ts`.
+- `src/host/tunnel-validator.ts`: validates the `tunnel` domain (`id`, `hostname`, `credentialsFile`).
 - `src/host/rpc.ts`: loopback RPC on `/dsh-maestro-remote`: `maestro.status`, `maestro.tunnelStart`, `maestro.tunnelStop`, `maestro.getConfig`, `maestro.saveConfig` (savable keys: `id`, `credentialsFile`, `hostname`).
 - `src/host/tunnel-watchdog.ts`: backoff retry policy that keeps restarting the tunnel while `lastTunnelRunning` is set.
 - `src/host/serialized-writes.ts`: serializes the `lastTunnelRunning` writes so `start()` and `stop()` cannot interleave.

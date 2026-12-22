@@ -4,7 +4,7 @@
 
 ### Breaking
 
-- Remote access now uses DSH 0.3.x native remote access. The plugin keeps only the named cloudflared tunnel, with its single ingress pointed at the `dsh web` port; the remote proxy, PIN gate, LAN proxy, quick tunnel, PIN/LAN settings and the `maestro.getPin`, `maestro.rotatePin`, `maestro.lanPin.*` and `maestro.proxyStatus` RPC endpoints are removed. Retired settings keys still load from an existing settings file, are ignored and are left untouched. Set `web-runtime.publicUrl` and `connection.trustedHosts` in each machine profile and point the tunnel ingress at the `dsh web` port (3082 on the harness machines).
+- Remote access now uses DSH 0.3.x native remote access. The plugin keeps only the named cloudflared tunnel, with its single ingress pointed at the `dsh web` port; the remote proxy, PIN gate, LAN proxy, quick tunnel, PIN/LAN settings and the `maestro.getPin`, `maestro.rotatePin`, `maestro.lanPin.*` and `maestro.proxyStatus` RPC endpoints are removed. The plugin reads and writes only its own `~/.dsh/dsh-maestro-remote/settings.json`; the old shared-store migration and the retired config keys are gone, so an existing install needs its tunnel identity written there. Set `web-runtime.publicUrl` and `connection.trustedHosts` in each machine profile and point the tunnel ingress at the `dsh web` port (3082 on the harness machines).
 
 ## [0.8.0] - 2026-12-22
 

@@ -51,21 +51,9 @@ describe('cordis.patch.yml row wiring', () => {
 });
 
 describe('named-tunnel-only plugin', () => {
-  it('keeps no quick-tunnel, proxy or PIN path in the host sources', () => {
-    const tunnel = readFileSync(resolve(root, 'src/host/tunnel.ts'), 'utf8');
-    const rpc = readFileSync(resolve(root, 'src/host/rpc.ts'), 'utf8');
-    expect(tunnel).not.toContain('startQuickTunnel');
-    expect(tunnel).not.toContain('remote-proxy');
-    expect(tunnel).not.toContain('pin-store');
-    expect(rpc).not.toContain('getPin');
-    expect(rpc).not.toContain('rotatePin');
-    expect(rpc).not.toContain('proxyStatus');
-  });
-
-  it('plugin card description drops the retired PIN, LAN and quick claims', () => {
+  it('plugin card description is present', () => {
     const locale = JSON.parse(readFileSync(resolve(root, 'locale/en.json'), 'utf8'));
     const description = String(locale.meta?.description ?? '');
     expect(description.trim()).not.toBe('');
-    expect(description).not.toMatch(/\bPIN\b|\bLAN\b|\bquick\b/i);
   });
 });

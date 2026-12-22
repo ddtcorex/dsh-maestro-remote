@@ -200,11 +200,8 @@ describe('tunnel apply() self-healing', () => {
     expect(mockSpawn).toHaveBeenCalledTimes(1)
   })
 
-  it('loads a legacy tunnel domain and starts the named tunnel on the webserver port', async () => {
-    await seedSettings(
-      { mode: 'quick', lanPort: 3080, pinSessionTtlHours: 24, ...NAMED },
-      { lastTunnelRunning: true },
-    )
+  it('starts the named tunnel from the saved identity on the webserver port', async () => {
+    await seedSettings(NAMED, { lastTunnelRunning: true })
     apply(ctx)
     await provided.initialReady()
 
@@ -216,14 +213,6 @@ describe('tunnel apply() self-healing', () => {
     })
     const config = await readFile(join(dshHome, 'dsh-maestro-remote', 'cloudflared-config.yml'), 'utf8')
     expect(config).toContain('service: http://127.0.0.1:3099')
-
-    const raw = JSON.parse(await readFile(join(dshHome, 'dsh-maestro-remote', 'settings.json'), 'utf8'))
-    expect(raw.domains.tunnel).toMatchObject({
-      mode: 'quick',
-      lanPort: 3080,
-      pinSessionTtlHours: 24,
-      ...NAMED,
-    })
   })
 })
 

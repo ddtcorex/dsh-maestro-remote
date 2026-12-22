@@ -18,8 +18,8 @@ and `maestro-patch` (the host BlockAssembler restore patch).
 
 ## Native setup
 
-Access, sign-in and device pairing come from DSH native remote access; the plugin does not
-run a proxy, a PIN gate or a LAN listener. Local access stays loopback; other devices use
+Access, sign-in and device pairing come from DSH native remote access. The plugin runs only
+the named tunnel and its Settings section; local access stays loopback and other devices use
 the tunnel.
 
 1. Point the named tunnel ingress at the `dsh web` port (3082 on the harness machines):
@@ -60,17 +60,10 @@ the tunnel.
 Config persists through this package's **own settings store** (`src/host/store.ts`),
 reading and writing the namespaced document `~/.dsh/dsh-maestro-remote/settings.json`
 (domain `tunnel`) through a flat `MaestroUserConfig` adapter, see
-`src/host/config-store.ts`. On first load, when that file is absent, the store migrates
-only the `tunnel` domain from the retired shared `~/.dsh/dsh-maestro-config/settings.json`
-(read-only; the old file is never written or deleted) and an existing new file always
-wins. This package does not depend on a published settings library or on another
-`dsh-maestro-*` package. Machine runtime state (`lastTunnelRunning`) deliberately lives in
+`src/host/config-store.ts`. This package does not depend on a published settings library or
+on another `dsh-maestro-*` package. Machine runtime state (`lastTunnelRunning`) deliberately lives in
 this package's own sidecar (`~/.dsh/dsh-maestro-remote/runtime.json`) so editing settings
 can never silently flip tunnel state.
-
-Retired settings keys (`mode`, `proxyPort`, `proxyHost`, `lanPort`, `lanHost`,
-`lanPinEnabled`, `pinSessionTtlHours`) already present in an existing settings file are
-ignored and left untouched.
 
 ## Requirements
 

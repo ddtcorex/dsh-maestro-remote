@@ -1,10 +1,9 @@
 /**
  * Named tunnel access, the keys `dsh-maestro-remote` owns.
  *
- * Deliberately absent: retired `lanPort`, `lanHost`, PIN and lifetime keys.
- * They are machine-local or gone; a harness sync rewrites `domains.tunnel`
- * from the per-machine tunnel profile, so anything typed here for them would
- * be discarded without a word.
+ * The card edits the tunnel hostname only; the id and credentials file live in
+ * the machine-local tunnel profile, and a harness sync rewrites `domains.tunnel`
+ * from that profile.
  */
 import * as React from 'react'
 import type { RpcCall } from '../index.js'

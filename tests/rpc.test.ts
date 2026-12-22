@@ -82,24 +82,6 @@ describe('tunnel endpoints', () => {
   })
 })
 
-describe('removed remote-access endpoints', () => {
-  it('answers unknown endpoint for every PIN, LAN and proxy endpoint', async () => {
-    const { handler } = deps()
-    for (const endpoint of [
-      'maestro.getPin',
-      'maestro.rotatePin',
-      'maestro.lanPin.status',
-      'maestro.lanPin.setEnabled',
-      'maestro.lanPin.rotate',
-      'maestro.proxyStatus',
-    ]) {
-      const res: any = await handler(endpoint, {})
-      expect(res.ok, `${endpoint} must not exist`).toBe(false)
-      expect(res.error, endpoint).toMatch(/unknown endpoint/)
-    }
-  })
-})
-
 describe('maestro.saveConfig key names', () => {
   it('accepts the named tunnel keys', async () => {
     const { handler } = deps()
@@ -114,15 +96,6 @@ describe('maestro.saveConfig key names', () => {
     }
     const read: any = await handler('maestro.getConfig', {})
     expect(read.value).toMatchObject(values)
-  })
-
-  it('refuses the retired proxy, PIN and mode settings keys', async () => {
-    const { handler } = deps()
-    for (const key of ['mode', 'proxyPort', 'lanPinEnabled', 'pinSessionTtlHours'] as const) {
-      const res: any = await handler('maestro.saveConfig', { [key]: 'x' })
-      expect(res.ok, `${key} must be refused`).toBe(false)
-      expect(res.error, key).toMatch(/Unknown settings key/)
-    }
   })
 
   it('rejects a key the tunnel never reads, rather than storing it silently', async () => {

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtemp, rm, readFile, writeFile, mkdir, stat } from 'node:fs/promises'
+import { mkdtemp, rm, readFile, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadUserConfig, saveUserConfig } from '../src/host/config-store.ts'
@@ -58,38 +58,4 @@ describe('config-store v2 (lib-backed adapter)', () => {
     expect(st.mode & 0o777).toBe(0o600)
   })
 
-  it('ignores retired settings keys and leaves them untouched in an existing file', async () => {
-    const dir = join(home, 'dsh-maestro-remote')
-    await mkdir(dir, { recursive: true })
-    await writeFile(join(dir, 'settings.json'), JSON.stringify({
-      version: 1,
-      domains: {
-        tunnel: {
-          mode: 'quick',
-          proxyPort: 3081,
-          lanPort: 3080,
-          lanPinEnabled: true,
-          pinSessionTtlHours: 24,
-          hostname: 'legacy.example.com',
-        },
-      },
-    }))
-    resetForTests()
-    const cfg = await loadUserConfig(home)
-    expect(cfg.tunnelHostname).toBe('legacy.example.com')
-    expect(cfg as Record<string, unknown>).not.toHaveProperty('proxyPort')
-    expect(cfg as Record<string, unknown>).not.toHaveProperty('lanPort')
-    expect(cfg as Record<string, unknown>).not.toHaveProperty('pinSessionTtlHours')
-
-    await saveUserConfig({ tunnelHostname: 'updated.example.com' }, home)
-    const raw = JSON.parse(await readFile(join(home, 'dsh-maestro-remote', 'settings.json'), 'utf8'))
-    expect(raw.domains.tunnel).toMatchObject({
-      mode: 'quick',
-      proxyPort: 3081,
-      lanPort: 3080,
-      lanPinEnabled: true,
-      pinSessionTtlHours: 24,
-      hostname: 'updated.example.com',
-    })
-  })
 })
