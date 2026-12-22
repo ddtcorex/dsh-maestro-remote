@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
-import { cloudflaredExitMessage, firstMeaningfulErrorLine, namedTunnelArgs, quickTunnelTimeoutMessage, startNamedTunnel, startQuickTunnel } from '../src/host/tunnel.ts'
+import { cloudflaredExitMessage, firstMeaningfulErrorLine, namedTunnelArgs, startNamedTunnel } from '../src/host/tunnel.ts'
 
 const { mockSpawn, children } = vi.hoisted(() => ({
   mockSpawn: vi.fn(),
@@ -88,20 +88,6 @@ describe('firstMeaningfulErrorLine', () => {
   })
 })
 
-describe('quickTunnelTimeoutMessage', () => {
-  it('reports the first meaningful line instead of the usage tail', () => {
-    const message = quickTunnelTimeoutMessage(30_000, 'Incorrect Usage: unknown flag\n\nUSAGE:\n   cloudflared ...')
-    expect(message).toContain('timed out after 30000ms')
-    expect(message).toContain('Incorrect Usage: unknown flag')
-    expect(message).not.toContain('USAGE:')
-  })
-
-  it('still explains the tunnel-blocking cause when cloudflared said nothing', () => {
-    expect(quickTunnelTimeoutMessage(30_000, '')).toContain('cloudflared printed no reason')
-    expect(quickTunnelTimeoutMessage(30_000, '')).toContain('TUN mode')
-  })
-})
-
 describe('named tunnel output', () => {
   it('keeps the child output so an unexpected exit can name the reason', () => {
     const handle = startNamedTunnel({ configPath: '/tmp/cloudflared-config.yml', tunnelId: 'test-tunnel' })
@@ -111,18 +97,6 @@ describe('named tunnel output', () => {
 })
 
 describe('cloudflared spawn errors', () => {
-  it('rejects the quick tunnel with an install hint when the command is missing', async () => {
-    const promise = startQuickTunnel({ port: 1, command: '/nonexistent/cloudflared-x', timeoutMs: 1000 })
-    await vi.waitFor(() => expect(children.length).toBe(1))
-    children[0]?.emit('error', Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' }))
-    await expect(promise).rejects.toThrow(/not installed on PATH/)
-    expect(mockSpawn).toHaveBeenCalledWith(
-      '/nonexistent/cloudflared-x',
-      ['tunnel', '--url', 'http://127.0.0.1:1', '--protocol', 'http2', '--no-autoupdate'],
-      { stdio: ['ignore', 'pipe', 'pipe'] },
-    )
-  })
-
   it('routes a named tunnel spawn error to the exit listener without throwing', () => {
     const handle = startNamedTunnel({ configPath: '/tmp/cloudflared-config.yml', tunnelId: 'test-tunnel' })
     const seen: Array<{ code: number | null; error?: Error }> = []

@@ -1,120 +1,24 @@
 import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { loadUserConfig, saveUserConfig } from './config-store.js'
-import { readPin, readLanPin, rotatePin, rotateLanPin } from './pin-store.js'
-import { createRemoteProxy, lanUrls, policyHost, resolvePinSessionTtlHours, type RemoteProxyHandle } from './remote-proxy.js'
-import { scheduleStartupNotification } from './startup-notify.js'
+import { findTokenLoginUrl, type Entry } from './login-url.js'
+import { notifyTunnelReady } from './startup-notify.js'
 import { createTunnelWatchdog } from './tunnel-watchdog.js'
 import { createSerializedWriter } from './serialized-writes.js'
 // Side-effect import: registers the `tunnel` domain validator with the embedded
-// store. This row is the one that WRITES that domain (start, stop, the
-// quick-tunnel switch, the LAN PIN gate), so the registration belongs here as
-// well as in index.ts — whichever row Cordis loads first, the first write from
-// either is already checked.
+// store. This row is the one that WRITES that domain (start, stop), so the
+// registration belongs here as well as in index.ts — whichever row Cordis
+// loads first, the first write from either is already checked.
 import './tunnel-validator.js'
-
-const QUICK_TUNNEL_URL_RE = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i
-
-export interface QuickTunnelHandle {
-  url: string
-  kill: () => void
-  /** Register a callback fired when the cloudflared process exits; returns an unsubscriber. */
-  onExit?: (callback: (code: number | null, spawnError?: Error) => void) => () => void
-  /** Output collected from the child, for a first-meaningful-line error message. */
-  output?: () => string
-}
-
-export interface StartQuickTunnelOptions {
-  port: number
-  timeoutMs?: number
-  command?: string
-  signal?: AbortSignal
-  onPhase?: (phase: 'starting' | 'registering' | 'ready') => void
-}
-
-/**
- * Spawn a Cloudflare quick tunnel; resolves once cloudflared prints its
- * assigned URL. Requires `cloudflared` on PATH. `--protocol http2` keeps the
- * tunnel on TCP 443 — many networks block the default QUIC transport's UDP
- * 7844 (Cloudflare error 1033).
- */
-export function startQuickTunnel({ port, timeoutMs = 30_000, command = 'cloudflared', signal, onPhase }: StartQuickTunnelOptions): Promise<QuickTunnelHandle> {
-  return new Promise((resolvePromise, rejectPromise) => {
-    onPhase?.('starting')
-    const child = spawn(command, ['tunnel', '--url', `http://127.0.0.1:${port}`, '--protocol', 'http2', '--no-autoupdate'], { stdio: ['ignore', 'pipe', 'pipe'] })
-    onPhase?.('registering')
-    let buf = ''
-    const timer = setTimeout(() => {
-      cleanup()
-      child.kill()
-      rejectPromise(new Error(quickTunnelTimeoutMessage(timeoutMs, buf)))
-    }, timeoutMs)
-    const onData = (chunk: Buffer): void => {
-      buf += chunk.toString()
-      const match = buf.match(QUICK_TUNNEL_URL_RE)
-      if (match) {
-        cleanup()
-        onPhase?.('ready')
-        resolvePromise({
-          url: match[0],
-          kill: () => { child.kill() },
-          onExit: makeOnExit(child),
-          output: () => buf,
-        })
-      }
-    }
-    const onError = (err: Error): void => {
-      cleanup()
-      const code = (err as { code?: string }).code
-      rejectPromise(new Error(code === 'ENOENT' ? MISSING_CLOUDFLARED_MESSAGE : `cloudflared failed to start: ${err.message}`))
-    }
-    function cleanup(): void {
-      clearTimeout(timer)
-      child.stdout?.off('data', onData)
-      child.stderr?.off('data', onData)
-      child.off?.('error', onError)
-      // The removed listeners no longer drain the pipes; resume consumption so
-      // a full pipe buffer cannot stall the cloudflared process.
-      child.stdout?.resume?.()
-      child.stderr?.resume?.()
-    }
-    child.stdout?.on('data', onData)
-    child.stderr?.on('data', onData)
-    child.on('error', onError)
-    signal?.addEventListener('abort', () => {
-      cleanup()
-      child.kill()
-      rejectPromise(new Error('cancelled'))
-    }, { once: true })
-  })
-}
-
-/** Fan child-exit events out to registered listeners. */
-function makeOnExit(child: ChildProcess): (callback: (code: number | null, spawnError?: Error) => void) => () => void {
-  const listeners = new Set<(code: number | null, spawnError?: Error) => void>()
-  let settled = false
-  const notify = (code: number | null, spawnError?: Error): void => {
-    if (settled) return
-    settled = true
-    for (const listener of listeners) listener(code, spawnError)
-  }
-  child.on('exit', (code) => notify(code))
-  child.on('error', (err) => notify(null, err))
-  return (callback) => {
-    listeners.add(callback)
-    return () => { listeners.delete(callback) }
-  }
-}
 
 export interface NamedTunnelConfigParams {
   dshHome: string
   tunnelId: string
   credentialsFile: string
   hostname: string
-  proxyPort: number // webServer.port — single ingress
+  port: number // webServer.port — single ingress
 }
 export async function writeNamedTunnelConfig(params: NamedTunnelConfigParams): Promise<string> {
   const path = join(params.dshHome, 'dsh-maestro-remote', 'cloudflared-config.yml')
@@ -122,7 +26,7 @@ export async function writeNamedTunnelConfig(params: NamedTunnelConfigParams): P
 credentials-file: ${params.credentialsFile}
 ingress:
   - hostname: ${params.hostname}
-    service: http://127.0.0.1:${params.proxyPort}
+    service: http://127.0.0.1:${params.port}
   - service: http_status:404
 `
   await mkdir(dirname(path), { recursive: true })
@@ -164,13 +68,7 @@ export function firstMeaningfulErrorLine(output: string): string | undefined {
   return lines.find((line) => !HELP_LINE_RE.test(line) && !SYNOPSIS_LINE_RE.test(line) && !line.startsWith('-'))
 }
 
-/** Timeout message for a quick tunnel that never printed its URL, naming cloudflared's own reason when there is one. */
-export function quickTunnelTimeoutMessage(timeoutMs: number, output: string): string {
-  const reason = firstMeaningfulErrorLine(output)
-  return `cloudflared quick tunnel timed out after ${timeoutMs}ms — ${reason ?? 'cloudflared printed no reason'} — a proxy/VPN in TUN mode can block the tunnel; quit it and retry`
-}
-
-/** Message for a missing binary; the same for the quick and the named tunnel. */
+/** Message for a missing binary. */
 export const MISSING_CLOUDFLARED_MESSAGE = 'cloudflared is not installed on PATH — install it and retry'
 
 /** The error message shown when a tunnel process ends or fails to spawn. */
@@ -211,53 +109,38 @@ export function startNamedTunnel({ configPath, tunnelId }: { configPath: string;
   return { process: child, kill: () => { child.kill() }, onExit: makeOnExit(child), output: () => output.text() }
 }
 
-export interface TunnelStatus {
-  running: boolean
-  mode?: 'quick' | 'named'
-  publicUrl?: string
-  /** starting/registering report live progress while the tunnel comes up. */
-  phase: 'idle' | 'starting' | 'registering' | 'ready' | 'error'
-  errorMessage?: string
+/** Fan child-exit events out to registered listeners. */
+function makeOnExit(child: ChildProcess): (callback: (code: number | null, spawnError?: Error) => void) => () => void {
+  const listeners = new Set<(code: number | null, spawnError?: Error) => void>()
+  let settled = false
+  const notify = (code: number | null, spawnError?: Error): void => {
+    if (settled) return
+    settled = true
+    for (const listener of listeners) listener(code, spawnError)
+  }
+  child.on('exit', (code) => notify(code))
+  child.on('error', (err) => notify(null, err))
+  return (callback) => {
+    listeners.add(callback)
+    return () => { listeners.delete(callback) }
+  }
 }
 
-export interface ProxyStatus {
+export interface TunnelStatus {
   running: boolean
-  port?: number
-  /** Local/LAN PIN-gated listener port when `lanPort` is configured. */
-  lanPort?: number
-  lanUrls: string[]
-  /**
-   * Whether the LAN URLs above are PIN-gated. The card pairs a URL with a
-   * credential, so it must not have to infer which PIN (if any) applies.
-   */
-  lanPinRequired?: boolean
+  publicUrl?: string
+  phase: 'idle' | 'starting' | 'ready' | 'error'
   errorMessage?: string
-  /**
-   * Fail-closed deployment contract (2026-09-02 local-pin-gate): when the raw
-   * webserver is NOT on the canonical :3080 but no LAN proxy port is
-   * configured, the canonical local URL silently dies. Surfaced here so the
-   * operator sees the misconfiguration instead of a dead port.
-   */
-  deploymentError?: string
+  /** Set when the tunnel is ready but the machine profile does not advertise/trust the tunnel hostname. */
+  configWarning?: string
 }
 
 export interface TunnelController {
   start: () => Promise<TunnelStatus>
   stop: () => Promise<TunnelStatus>
   status: () => TunnelStatus
-  proxyStatus: () => ProxyStatus
-  /** Resolves after the proxy and any configured boot-time tunnel restore have settled. */
+  /** Resolves after any configured boot-time tunnel restore has settled. */
   initialReady: () => Promise<void>
-  /** Re-read the user config so hostname/PIN changes apply without a restart. */
-  reloadConfig: () => Promise<void>
-  /** Current public PIN, generating and persisting one on first read. */
-  getPin: () => Promise<string>
-  /** Generate and persist a fresh public PIN, invalidating the previous one. */
-  rotatePin: () => Promise<string>
-  /** Current LAN PIN (separate file so rotating the public PIN cannot invalidate LAN links). */
-  getLanPin: () => Promise<string>
-  /** Generate and persist a fresh LAN PIN. */
-  rotateLanPin: () => Promise<string>
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -266,13 +149,7 @@ declare module '@deepseek-ai/cordis' {
       status(): any
       start(): Promise<any>
       stop(): Promise<any>
-      proxyStatus(): any
-      reloadConfig(): Promise<void>
       initialReady(): Promise<void>
-      getPin(): Promise<string>
-      rotatePin(): Promise<string>
-      getLanPin(): Promise<string>
-      rotateLanPin(): Promise<string>
     }
   }
 }
@@ -282,38 +159,15 @@ export const name = 'maestro-tunnel'
 // defer this plugin's apply() until the connection service is ready, which
 // shifted maestro-tunnel's load order relative to the optional
 // maestro-notifier service and made the startup Telegram notification stop
-// firing. The service is reached through a nested ctx.inject(["connection"])
-// in apply(), which does not defer apply().
+// firing.
 export const inject = ['webServer']
 
-/**
- * Login-cookie lifetime for the next login, read from the shared settings store
- * on every call (the lib caches by mtime, so this is one `stat`). Reading per
- * login — like `getPin` — is what makes a Settings edit take effect without
- * restarting `dsh web`.
- */
-export async function configuredPinSessionTtlHours(): Promise<number> {
-  return resolvePinSessionTtlHours((await loadUserConfig()).pinSessionTtlHours)
-}
+const MISSING_NAMED_CONFIG_MESSAGE =
+  'Named tunnel requires tunnelId, tunnelCredentialsFile and tunnelHostname — quick tunnels are not supported; run `cloudflared tunnel login` then `cloudflared tunnel create <name>` once, then save those values.'
 
 export function apply(ctx: Context): void {
-  let current: { handle: QuickTunnelHandle | NamedTunnelHandle; mode: 'quick' | 'named'; url?: string; disposeExit: () => void } | undefined
+  let current: { handle: NamedTunnelHandle; url: string; disposeExit: () => void } | undefined
   let status: TunnelStatus = { running: false, phase: 'idle' }
-  let proxy: RemoteProxyHandle | undefined
-  let proxyState: ProxyStatus = { running: false, lanUrls: [] }
-  // Refreshed whenever config is loaded so the PIN gate classifies hosts by
-  // the hostname the tunnel actually uses.
-  let proxyPort = 3081
-  // `connection` reached through a nested inject so it does not defer apply()
-  // the way a row-level inject does (see the note above `inject`).
-  type ConnectionLike = { authenticatedUrl?: (url: string) => string }
-  let connectionService: ConnectionLike | undefined
-  ;(ctx as any).inject?.(['connection'], (connCtx: any) => {
-    connectionService = connCtx.connection
-  })
-  /** Local/LAN proxy listener (spec: local-pin-gate); undefined when `lanPort` is unset. */
-  let lanProxy: RemoteProxyHandle | undefined
-  let lanPort: number | undefined
   // In-flight start (single-flight): concurrent start calls share one attempt
   // so two callers can never spawn two cloudflared processes.
   let starting: Promise<TunnelStatus> | undefined
@@ -354,179 +208,12 @@ export function apply(ctx: Context): void {
     await start()
   }
 
-  async function readDshToken(): Promise<string | undefined> {
-    for (let attempt = 0; attempt < 5; attempt++) {
-      try {
-        const conn =
-          connectionService ??
-          ((ctx as any).connection as ConnectionLike | undefined) ??
-          (ctx.get?.('connection') as ConnectionLike | undefined)
-        if (conn?.authenticatedUrl !== undefined) {
-          const url = conn.authenticatedUrl('http://127.0.0.1:3080')
-          const t = new URL(url).searchParams.get('token')
-          if (t) return t
-        }
-      } catch {}
-      if (attempt < 4) await new Promise((resolve) => setTimeout(resolve, 200))
-    }
-    try {
-      const candidates = [
-        join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'dsh-web.log'),
-        process.env.DSH_RESTART_LOG ?? '/tmp/dsh-web-restart.log',
-      ]
-      for (const p of candidates) {
-        try {
-          const content = await readFile(p, 'utf8')
-          const matches = [...content.matchAll(/token=([A-Za-z0-9._-]+)/g)]
-          const last = matches.at(-1)?.[1]
-          if (last) return last
-        } catch {}
-      }
-    } catch {}
-    return undefined
-  }
-
-  async function bootProxy(): Promise<void> {
-    // Close the previous listener first: a changed LAN-PIN gate must take over
-    // the same port instead of leaking the old, ungated listener beside the new one.
-    await proxy?.close()
-    proxy = undefined
-    await lanProxy?.close()
-    lanProxy = undefined
-    lanPort = undefined
-    const bootConfig = await loadUserConfig()
-    const requestedPort = bootConfig.proxyPort ?? 3081
-    // Try the configured port first, then walk up a few ports when it is
-    // busy (EADDRINUSE) — a stale process on 3081 must not kill remote access.
-    let lastError: unknown
-    for (let candidate = requestedPort; candidate < requestedPort + 10; candidate++) {
-      try {
-        const handle = await createRemoteProxy({
-          port: candidate,
-          host: bootConfig.proxyHost ?? '0.0.0.0',
-          upstream: { host: '127.0.0.1', port: (ctx as any).webServer.port },
-          auth: {
-            // Public for every request on this listener: the class must not be
-            // downgradable by a client-supplied Host header (see policyHost).
-            isPublic: () => policyHost(false, 'public'),
-            getPin: () => readPin(),
-            getPinSessionTtlHours: configuredPinSessionTtlHours,
-            // Opt-in: an untouched config keeps LAN access open. LAN-class hosts
-            // are governed by the LAN PIN, so `rotateLanPin` rotates a PIN the
-            // gate actually accepts.
-            ...(bootConfig.lanPinEnabled === true ? { getLanPin: () => readLanPin() } : {}),
-          },
-          getDshToken: readDshToken,
-        })
-        proxy = handle
-        if (candidate !== requestedPort) {
-          ctx.logger?.warn?.(`maestro-tunnel: proxy port ${requestedPort} busy — listening on ${candidate} instead`)
-        }
-        proxyState = {
-          running: true,
-          port: handle.port,
-          // No LAN URLs until the LAN listener exists: the public listener is
-          // public for every request (policyHost), so advertising its port as a
-          // "LAN" address would pair a URL with a PIN this card never shows.
-          lanUrls: [],
-          lanPinRequired: bootConfig.lanPinEnabled === true,
-        }
-        proxyState.lanPort = lanPort
-        // Fail-closed deployment contract (2026-09-02 local-pin-gate): moving
-        // the raw webserver off the canonical :3080 is only valid together
-        // with a LAN proxy on that port. If the webserver is elsewhere AND
-        // lanPort is unset, the canonical local URL silently dies — surface it
-        // instead of booting a topology nobody can reach by the well-known URL.
-        const webserverPort = (ctx as any).webServer?.port
-        // A port explicitly requested via `--port` (webStartup.port) marks an
-        // intentional off-canonical run (dry-boots, isolated DSH_HOME where
-        // :3080 is not part of the contract) — do not flag it as a half-deploy.
-        const explicitPort = (ctx as any).get?.('webStartup')?.port
-        proxyState.deploymentError = undefined
-        if (webserverPort !== undefined && webserverPort !== 3080 && bootConfig.lanPort === undefined && explicitPort === undefined) {
-          const msg = `maestro-tunnel: webserver runs on ${webserverPort} but lanPort is not configured — the canonical local URL http://127.0.0.1:3080/ is NOT served; set domains.tunnel.lanPort=3080 (or move the webserver back to 3080)`
-          ctx.logger?.warn?.(msg)
-          proxyState.deploymentError = msg
-        }
-        // Named-tunnel ingress must route public traffic at the port actually
-        // bound, not the configured request that may have been walked past.
-        proxyPort = handle.port
-        await bootLanProxy(bootConfig)
-        // The LAN listener is the entry a device on the network should use, so
-        // advertise ITS port — pairing the public listener's port with the LAN
-        // PIN produced a URL+PIN combination that could not log in. With no LAN
-        // listener there is no LAN URL at all.
-        proxyState.lanUrls = lanPort === undefined ? [] : lanUrls(lanPort)
-        return
-      } catch (err) {
-        lastError = err
-        const code = (err as NodeJS.ErrnoException | undefined)?.code
-        if (code !== 'EADDRINUSE') break
-      }
-    }
-    proxyState = { running: false, lanPort: undefined, lanUrls: [], errorMessage: lastError instanceof Error ? lastError.message : String(lastError) }
-  }
-
-  /**
-   * Boot the local/LAN PIN-gated listener on `lanPort` (spec: local-pin-gate).
-   * Optional per-listener exemptions keep loopback-only RPC channels working
-   * on :3080; the public listener stays fully gated. A bind failure only
-   * degrades remote/LAN reachability — the public listener is untouched.
-   */
-  async function bootLanProxy(bootConfig: Awaited<ReturnType<typeof loadUserConfig>>): Promise<void> {
-    lanPort = undefined
-    if (bootConfig.lanPort === undefined) return
-    const lanRequested = bootConfig.lanPort
-    let lanError: unknown
-    for (let candidate = lanRequested; candidate < lanRequested + 10; candidate++) {
-      try {
-        const lanHandle = await createRemoteProxy({
-          port: candidate,
-          host: bootConfig.lanHost ?? '0.0.0.0',
-          upstream: { host: '127.0.0.1', port: (ctx as any).webServer.port },
-          auth: {
-            isPublic: () => policyHost(false, 'lan'),
-            getPin: () => readPin(),
-            getPinSessionTtlHours: configuredPinSessionTtlHours,
-            // Every host on this listener is LAN-class, so the LAN PIN governs
-            // it (its own cookie name keeps a public session unaffected).
-            ...(bootConfig.lanPinEnabled === true ? { getLanPin: () => readLanPin() } : {}),
-          },
-          getDshToken: readDshToken,
-          // This listener is the local/LAN entry: a browser on this machine is
-          // the owner and must not need the LAN PIN. Other devices still do.
-          // Never set this on the public listener (cloudflared is loopback too).
-          trustLoopback: true,
-        })
-        lanProxy = lanHandle
-        lanPort = lanHandle.port
-        if (candidate !== lanRequested) {
-          ctx.logger?.warn?.(`maestro-tunnel: lan port ${lanRequested} busy — listening on ${candidate} instead`)
-        }
-        proxyState.lanPort = lanPort
-        return
-      } catch (err) {
-        lanError = err
-        const code = (err as NodeJS.ErrnoException | undefined)?.code
-        if (code !== 'EADDRINUSE') break
-      }
-    }
-    ctx.logger?.warn?.(`maestro-tunnel: LAN proxy failed to bind — ${lanError instanceof Error ? lanError.message : String(lanError)}`)
-  }
-
-  const initialReady = bootProxy().then(async () => {
+  const initialReady = (async () => {
     await maybeAutoRestore(await loadUserConfig())
-  })
+  })()
 
   async function maybeAutoRestore(config: Awaited<ReturnType<typeof loadUserConfig>>): Promise<void> {
     if (config.lastTunnelRunning !== true) return
-    const mode = config.tunnelMode ?? 'quick'
-    if (mode === 'quick') {
-      // Quick URLs are ephemeral — restoring one is meaningless, and keeping
-      // the flag set would surprise-restore a later named configuration.
-      await persistLastTunnelRunning(false)
-      return
-    }
     if (config.tunnelId === undefined || config.tunnelCredentialsFile === undefined || config.tunnelHostname === undefined) {
       ctx.logger?.warn?.('maestro-tunnel: lastTunnelRunning is set but named config is incomplete — tunnel not restored')
       watchdog.notifyDown()
@@ -536,18 +223,54 @@ export function apply(ctx: Context): void {
     if (!status.running) watchdog.notifyDown()
   }
 
+  function advertisedBase(): string | undefined {
+    const webApp = (ctx as any).webApp ?? (ctx as any).get?.('webApp')
+    if (typeof webApp?.getAdvertisedUrl !== 'function') return undefined
+    try {
+      return String(webApp.getAdvertisedUrl())
+    } catch {
+      return undefined
+    }
+  }
+
+  function collectLoginUrl(base: string): string | undefined {
+    const entries: Entry[] = []
+    try {
+      ;(ctx as any).emit?.(ctx.webServer, 'webserver/entry-url', base, entries)
+    } catch {
+      return undefined
+    }
+    return findTokenLoginUrl(base, entries)
+  }
+
+  function originMatchesHostname(base: string | undefined, hostname: string): boolean {
+    if (base === undefined) return false
+    try {
+      return new URL(base).origin === `https://${hostname}`
+    } catch {
+      return false
+    }
+  }
+
+  function configWarningFor(hostname: string, originMatches: boolean, loginUrl: string | undefined): string | undefined {
+    if (originMatches && loginUrl !== undefined) return undefined
+    return `The tunnel hostname is not the advertised URL. Set web-runtime.publicUrl to https://${hostname}/ and connection.trustedHosts to ${hostname} in the machine profile.`
+  }
+
+  function notifierService(): import('./startup-notify.js').NotifierLike | undefined {
+    return (ctx as any).get?.('maestroNotifier')
+  }
+
   /** Wire process-exit tracking for a freshly started tunnel handle. */
-  function watchExit(handle: QuickTunnelHandle | NamedTunnelHandle): () => void {
-    const onExit = handle.onExit
-    if (onExit === undefined) return () => {}
-    return onExit((code, spawnError) => {
+  function watchExit(handle: NamedTunnelHandle): () => void {
+    return handle.onExit((code, spawnError) => {
       // An intentional stop() killed the child; that is not a failure.
       if (current === undefined) return
       current = undefined
       // cloudflared puts an argument error at the HEAD and a runtime failure at
       // the TAIL, so the reported line must be picked, never blindly tailed (a
       // rejected flag would otherwise be reported as its usage text).
-      status = { running: false, phase: 'error', errorMessage: cloudflaredExitMessage(code, handle.output?.() ?? '', spawnError) }
+      status = { running: false, phase: 'error', errorMessage: cloudflaredExitMessage(code, handle.output(), spawnError) }
       watchdog.notifyDown()
     })
   }
@@ -559,42 +282,61 @@ export function apply(ctx: Context): void {
     startAbort = abort
     const attempt: Promise<TunnelStatus> = (async () => {
       const userConfig = await loadUserConfig()
-      const mode = userConfig.tunnelMode ?? 'quick'
-      status = { running: false, mode, phase: 'starting' }
+      status = { running: false, phase: 'starting' }
       try {
-        if (mode === 'quick') {
-          const target = (ctx as any).webServer.port
-          const handle = await startQuickTunnel({
-            port: target,
-            signal: abort.signal,
-            onPhase: (phase) => { status = { ...status, phase } },
-          })
-          current = { handle, mode: 'quick', url: handle.url, disposeExit: watchExit(handle) }
-          status = { running: true, mode: 'quick', publicUrl: handle.url, phase: 'ready' }
-        } else {
-          if (userConfig.tunnelId === undefined || userConfig.tunnelCredentialsFile === undefined || userConfig.tunnelHostname === undefined) {
-            throw new Error('Named tunnel requires tunnelId, tunnelCredentialsFile and tunnelHostname — run `cloudflared tunnel login` then `cloudflared tunnel create <name>` once, then save those values.')
-          }
-          const dshHome = process.env.DSH_HOME ?? `${process.env.HOME}/.dsh`
-          const configPath = await writeNamedTunnelConfig({
-            dshHome,
-            tunnelId: userConfig.tunnelId,
-            credentialsFile: userConfig.tunnelCredentialsFile,
-            hostname: userConfig.tunnelHostname,
-            proxyPort,
-          })
-          const handle = startNamedTunnel({ configPath, tunnelId: userConfig.tunnelId })
-          current = { handle, mode: 'named', url: `https://${userConfig.tunnelHostname}`, disposeExit: watchExit(handle) }
-          status = { running: true, mode: 'named', publicUrl: current.url, phase: 'ready' }
+        if (userConfig.tunnelId === undefined || userConfig.tunnelCredentialsFile === undefined || userConfig.tunnelHostname === undefined) {
+          throw new Error(MISSING_NAMED_CONFIG_MESSAGE)
+        }
+        const dshHome = process.env.DSH_HOME ?? `${process.env.HOME}/.dsh`
+        const port = (ctx as any).webServer.port
+        const configPath = await writeNamedTunnelConfig({
+          dshHome,
+          tunnelId: userConfig.tunnelId,
+          credentialsFile: userConfig.tunnelCredentialsFile,
+          hostname: userConfig.tunnelHostname,
+          port,
+        })
+        const handle = startNamedTunnel({ configPath, tunnelId: userConfig.tunnelId })
+        const hostname = userConfig.tunnelHostname
+        const base = advertisedBase()
+        const originMatches = originMatchesHostname(base, hostname)
+        // Only a token entry on the tunnel hostname is a usable login link; a
+        // loopback link means the profile still lacks publicUrl and the
+        // message should carry the profile hint instead.
+        const loginUrl = originMatches && base !== undefined ? collectLoginUrl(base) : undefined
+        const configWarning = configWarningFor(hostname, originMatches, loginUrl)
+        if (configWarning !== undefined) ctx.logger?.warn?.(configWarning)
+        current = { handle, url: `https://${hostname}`, disposeExit: watchExit(handle) }
+        status = {
+          running: true,
+          publicUrl: current.url,
+          phase: 'ready',
+          ...(configWarning !== undefined ? { configWarning } : {}),
         }
         // A stop() that raced this start already persisted the intent: writing
         // `true` now would resurrect a tunnel the user just turned off.
         if (!abort.signal.aborted) await persistLastTunnelRunning(true)
         watchdog.notifyUp()
+        if (!abort.signal.aborted) {
+          notifyTunnelReady({
+            status: () => status,
+            loginUrl: () => loginUrl,
+            notifier: notifierService,
+            logger: ctx.logger,
+            hostname,
+          })
+        }
       } catch (err) {
         if (!abort.signal.aborted) {
-          status = { running: false, mode, phase: 'error', errorMessage: err instanceof Error ? err.message : String(err) }
+          status = { running: false, phase: 'error', errorMessage: err instanceof Error ? err.message : String(err) }
           watchdog.notifyDown()
+          notifyTunnelReady({
+            status: () => status,
+            loginUrl: () => undefined,
+            notifier: notifierService,
+            logger: ctx.logger,
+            hostname: userConfig.tunnelHostname,
+          })
         }
       } finally {
         // Only clear our own in-flight record: a stop-then-start sequence may
@@ -641,30 +383,13 @@ export function apply(ctx: Context): void {
       current = undefined
     }
     status = { running: false, phase: 'idle' }
-    await proxy?.close()
-    await lanProxy?.close()
   }, 'maestro-tunnel teardown')
 
   const tunnelController: TunnelController = {
     start,
     stop,
     status: () => status,
-    proxyStatus: () => proxyState,
     initialReady: () => initialReady,
-    reloadConfig: () => bootProxy().then(() => {}),
-    getPin: () => readPin(),
-    rotatePin: () => rotatePin(),
-    getLanPin: () => readLanPin(),
-    rotateLanPin: () => rotateLanPin(),
   }
   ctx.provide('maestroTunnel', tunnelController)
-  // The tunnel owns the startup boundary: once the controller is ready (and only if the
-  // optional notifier plugin is installed), deliver the protected "DSH web is ready" update.
-  scheduleStartupNotification({
-    initialReady: () => tunnelController.initialReady(),
-    readPin,
-    status: () => tunnelController.status(),
-    notifier: () => ctx.get?.('maestroNotifier') as import('./startup-notify.js').NotifierLike | undefined,
-    logger: ctx.logger,
-  })
 }

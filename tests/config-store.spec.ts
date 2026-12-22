@@ -2,31 +2,37 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtemp, rm, readFile, writeFile, mkdir, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { loadUserConfig, saveUserConfig, type MaestroUserConfig } from '../src/host/config-store.ts'
+import { loadUserConfig, saveUserConfig } from '../src/host/config-store.ts'
+import { resetForTests } from '../src/host/store.js'
 
 let home: string
-beforeEach(async () => { home = await mkdtemp(join(tmpdir(), 'rstore-')) })
-afterEach(async () => { await rm(home, { recursive: true, force: true }) })
-
+beforeEach(async () => {
+  home = await mkdtemp(join(tmpdir(), 'rstore-'))
+  resetForTests()
+})
+afterEach(async () => {
+  await rm(home, { recursive: true, force: true })
+  resetForTests()
+})
 
 describe('config-store v2 (lib-backed adapter)', () => {
   it('save writes into the package settings file, not a shared file', async () => {
-    await saveUserConfig({ tunnelHostname: 'host.example', tunnelMode: 'named' }, home)
+    await saveUserConfig({ tunnelHostname: 'host.example', tunnelId: 'a6a31b92-1111-2222-3333-444455556666' }, home)
     const raw = JSON.parse(await readFile(join(home, 'dsh-maestro-remote', 'settings.json'), 'utf8'))
     expect(raw.domains.tunnel.hostname).toBe('host.example')
-    expect(raw.domains.tunnel.mode).toBe('named')
+    expect(raw.domains.tunnel.id).toBe('a6a31b92-1111-2222-3333-444455556666')
   })
 
   it('load reads its own store back through the flat view', async () => {
     await saveUserConfig({
       tunnelHostname: 'host.example',
-      proxyPort: 4000,
-      lanPort: 4100,
+      tunnelCredentialsFile: '/tmp/cred.json',
+      tunnelId: 'a6a31b92-1111-2222-3333-444455556666',
     }, home)
     const cfg = await loadUserConfig(home)
     expect(cfg.tunnelHostname).toBe('host.example')
-    expect(cfg.proxyPort).toBe(4000)
-    expect(cfg.lanPort).toBe(4100)
+    expect(cfg.tunnelCredentialsFile).toBe('/tmp/cred.json')
+    expect(cfg.tunnelId).toBe('a6a31b92-1111-2222-3333-444455556666')
   })
 
   it('lastTunnelRunning is machine state — routed to the package sidecar, not settings', async () => {
@@ -39,12 +45,11 @@ describe('config-store v2 (lib-backed adapter)', () => {
   })
 
   it('save merges without losing sibling keys across domains', async () => {
-    await saveUserConfig({ proxyPort: 4000, tunnelHostname: 'h' }, home)
+    await saveUserConfig({ tunnelHostname: 'h' }, home)
     await saveUserConfig({ tunnelId: 'late' }, home)
     const cfg = await loadUserConfig(home)
-    expect(cfg.proxyPort).toBe(4000) // sibling survived
+    expect(cfg.tunnelHostname).toBe('h') // sibling survived
     expect(cfg.tunnelId).toBe('late')
-    expect(cfg.tunnelHostname).toBe('h')
   })
 
   it('sidecar file is owner-only (0600)', async () => {
@@ -53,10 +58,38 @@ describe('config-store v2 (lib-backed adapter)', () => {
     expect(st.mode & 0o777).toBe(0o600)
   })
 
-  it('round-trips pinSessionTtlHours into the tunnel domain', async () => {
-    await saveUserConfig({ pinSessionTtlHours: 8 }, home)
-    expect((await loadUserConfig(home)).pinSessionTtlHours).toBe(8)
-    const store = JSON.parse(await readFile(join(home, 'dsh-maestro-remote', 'settings.json'), 'utf8'))
-    expect(store.domains.tunnel.pinSessionTtlHours).toBe(8)
+  it('ignores retired settings keys and leaves them untouched in an existing file', async () => {
+    const dir = join(home, 'dsh-maestro-remote')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'settings.json'), JSON.stringify({
+      version: 1,
+      domains: {
+        tunnel: {
+          mode: 'quick',
+          proxyPort: 3081,
+          lanPort: 3080,
+          lanPinEnabled: true,
+          pinSessionTtlHours: 24,
+          hostname: 'legacy.example.com',
+        },
+      },
+    }))
+    resetForTests()
+    const cfg = await loadUserConfig(home)
+    expect(cfg.tunnelHostname).toBe('legacy.example.com')
+    expect(cfg as Record<string, unknown>).not.toHaveProperty('proxyPort')
+    expect(cfg as Record<string, unknown>).not.toHaveProperty('lanPort')
+    expect(cfg as Record<string, unknown>).not.toHaveProperty('pinSessionTtlHours')
+
+    await saveUserConfig({ tunnelHostname: 'updated.example.com' }, home)
+    const raw = JSON.parse(await readFile(join(home, 'dsh-maestro-remote', 'settings.json'), 'utf8'))
+    expect(raw.domains.tunnel).toMatchObject({
+      mode: 'quick',
+      proxyPort: 3081,
+      lanPort: 3080,
+      lanPinEnabled: true,
+      pinSessionTtlHours: 24,
+      hostname: 'updated.example.com',
+    })
   })
 })

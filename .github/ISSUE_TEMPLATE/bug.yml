@@ -24,8 +24,8 @@ body:
       description: Which part of the project is affected?
       options:
         - Tunnel / cloudflared lifecycle
-        - Remote proxy / networking
-        - PIN auth / secure-compare
+        - Native remote access / login link
+        - Notifications / Telegram
         - Config / skills-tool
         - Cordis plugin (src/host / src/client / DSH preset)
         - Documentation

@@ -1,155 +1,321 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { EventEmitter } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { EventEmitter } from 'node:events'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { resetForTests } from '../src/host/store.js'
 
-const { mockSpawn, children, configState } = vi.hoisted(() => ({
+const { mockSpawn, children } = vi.hoisted(() => ({
   mockSpawn: vi.fn(),
   children: [] as FakeChild[],
-  configState: { lastTunnelRunning: true, saved: [] as Array<Record<string, unknown>> },
-}));
+}))
 
 class FakeChild extends EventEmitter {
-  stdout = null;
-  stderr = null;
-  kill = vi.fn();
+  stdout = null
+  stderr = null
+  kill = vi.fn()
 }
 
 vi.mock('node:child_process', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('node:child_process')>();
-  return { ...actual, spawn: (...args: Array<unknown>) => mockSpawn(...args) };
-});
+  const actual = await importOriginal<typeof import('node:child_process')>()
+  return { ...actual, spawn: (...args: Array<unknown>) => mockSpawn(...args) }
+})
 
-vi.mock('../src/host/config-store.ts', () => ({
-  loadUserConfig: async () => ({
-    tunnelMode: 'named',
-    tunnelId: 'test-tunnel-id',
-    tunnelCredentialsFile: '/tmp/test-cred.json',
-    tunnelHostname: 'test.example.com',
-    proxyPort: 38123,
-    lastTunnelRunning: configState.lastTunnelRunning,
-  }),
-  saveUserConfig: async (patch: Record<string, unknown>) => {
-    configState.saved.push(patch);
-    if ('lastTunnelRunning' in patch) {
-      configState.lastTunnelRunning = patch.lastTunnelRunning as boolean;
-    }
-    return patch;
-  },
-}));
+import { apply } from '../src/host/tunnel.ts'
 
-vi.mock('../src/host/remote-proxy.ts', () => ({
-  createRemoteProxy: async () => ({ port: 38123, close: async () => {} }),
-  isPublicHost: () => false,
-  lanUrls: () => [],
-}));
+const TUNNEL_ID = 'a6a31b92-1111-2222-3333-444455556666'
+const NAMED = {
+  id: TUNNEL_ID,
+  credentialsFile: '/tmp/test-cred.json',
+  hostname: 'test.example.com',
+}
 
-vi.mock('../src/host/pin-store.ts', () => ({
-  readPin: async () => '11111111',
-  readLanPin: async () => '22222222',
-  rotatePin: async () => '11111111',
-  rotateLanPin: async () => '22222222',
-}));
-
-vi.mock('../src/host/startup-notify.ts', () => ({
-  scheduleStartupNotification: () => {},
-}));
-
-import { apply } from '../src/host/tunnel.ts';
+async function seedSettings(tunnel: Record<string, unknown>, runtime: Record<string, unknown> = {}) {
+  const dir = join(process.env.DSH_HOME!, 'dsh-maestro-remote')
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, 'settings.json'), JSON.stringify({ version: 1, domains: { tunnel } }), 'utf8')
+  await writeFile(join(dir, 'runtime.json'), JSON.stringify(runtime), 'utf8')
+  resetForTests()
+}
 
 describe('tunnel apply() self-healing', () => {
-  let dshHome: string;
-  let realDshHome: string | undefined;
-  let provided: any;
-  let ctx: any;
+  let dshHome: string
+  let realDshHome: string | undefined
+  let provided: any
+  let ctx: any
+  let notifierSend: ReturnType<typeof vi.fn>
+  let advertisedBase: string
+  let emitEntries: boolean
+  const TOKEN = 's3cr3t-token-123'
 
   beforeEach(async () => {
-    realDshHome = process.env.DSH_HOME;
-    dshHome = await mkdtemp(join(tmpdir(), 'dsh-watchdog-'));
-    process.env.DSH_HOME = dshHome;
-    configState.lastTunnelRunning = true;
-    configState.saved = [];
-    children.length = 0;
-    mockSpawn.mockReset();
+    realDshHome = process.env.DSH_HOME
+    dshHome = await mkdtemp(join(tmpdir(), 'dsh-watchdog-'))
+    process.env.DSH_HOME = dshHome
+    delete (globalThis as unknown as Record<string, unknown>).__maestroTunnelNotified
+    children.length = 0
+    mockSpawn.mockReset()
     mockSpawn.mockImplementation(() => {
-      const child = new FakeChild();
-      children.push(child);
-      return child;
-    });
-    provided = undefined;
+      const child = new FakeChild()
+      children.push(child)
+      return child
+    })
+    provided = undefined
+    notifierSend = vi.fn(async () => ({ sent: true }))
+    advertisedBase = 'https://test.example.com/'
+    emitEntries = true
+    const webApp = { getAdvertisedUrl: () => advertisedBase }
     ctx = {
-      // Cordis semantics: the effect callback runs as setup and its return
-      // value is kept as the disposer (NOT executed immediately).
       effect: (fn: (...args: Array<unknown>) => unknown) => {
-        fn('maestro-tunnel');
-        return () => {};
+        fn('maestro-tunnel')
+        return () => {}
       },
-      logger: { warn: () => {}, info: () => {}, error: () => {} },
-      get: () => undefined,
+      logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn() },
+      get: (name: string) => {
+        if (name === 'maestroNotifier') return { send: notifierSend }
+        if (name === 'webApp') return webApp
+        return undefined
+      },
       provide: (_name: string, value: unknown) => {
-        provided = value;
+        provided = value
       },
       webServer: { port: 3099 },
-    };
-  });
+      webApp,
+      emit: (_subject: unknown, event: string, base: string, entries: Array<{ label: string; url: string; open?: boolean }>) => {
+        if (event === 'webserver/entry-url' && emitEntries) {
+          entries.push({ label: 'dsh web', url: `${base}?token=${TOKEN}`, open: true })
+        }
+      },
+    }
+  })
 
   afterEach(async () => {
-    vi.useRealTimers();
-    if (realDshHome === undefined) delete process.env.DSH_HOME;
-    else process.env.DSH_HOME = realDshHome;
-    await rm(dshHome, { recursive: true, force: true });
-  });
-
-  /** Let a fired retry's real-filesystem chain (config write) settle. */
-  async function flushRetry(): Promise<void> {
-    vi.useRealTimers();
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
+    vi.useRealTimers()
+    if (realDshHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = realDshHome
+    await rm(dshHome, { recursive: true, force: true })
+    resetForTests()
+  })
 
   it('restarts the tunnel after the child dies unexpectedly', async () => {
-    apply(ctx);
-    await provided.initialReady();
-    expect(mockSpawn).toHaveBeenCalledTimes(1);
-    expect(provided.status().running).toBe(true);
+    await seedSettings(NAMED, { lastTunnelRunning: true })
+    apply(ctx)
+    await provided.initialReady()
+    expect(mockSpawn).toHaveBeenCalledTimes(1)
+    expect(provided.status().running).toBe(true)
 
-    vi.useFakeTimers();
-    children[0].emit('exit', 1);
-    expect(provided.status().running).toBe(false);
+    vi.useFakeTimers()
+    children[0].emit('exit', 1)
+    expect(provided.status().running).toBe(false)
 
-    await vi.advanceTimersByTimeAsync(5_000);
-    await flushRetry();
-    expect(mockSpawn).toHaveBeenCalledTimes(2);
-    expect(provided.status().running).toBe(true);
-  });
+    await vi.advanceTimersByTimeAsync(5_000)
+    vi.useRealTimers()
+    await vi.waitFor(() => expect(mockSpawn).toHaveBeenCalledTimes(2))
+    expect(provided.status().running).toBe(true)
+  })
 
   it('does not restart after an explicit stop', async () => {
-    apply(ctx);
-    await provided.initialReady();
-    expect(mockSpawn).toHaveBeenCalledTimes(1);
+    await seedSettings(NAMED, { lastTunnelRunning: true })
+    apply(ctx)
+    await provided.initialReady()
+    expect(mockSpawn).toHaveBeenCalledTimes(1)
 
-    vi.useFakeTimers();
-    children[0].emit('exit', 1);
-    await provided.stop();
+    vi.useFakeTimers()
+    children[0].emit('exit', 1)
+    await provided.stop()
 
-    await vi.advanceTimersByTimeAsync(300_000);
-    expect(mockSpawn).toHaveBeenCalledTimes(1);
-    expect(provided.status().running).toBe(false);
-  });
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(mockSpawn).toHaveBeenCalledTimes(1)
+    expect(provided.status().running).toBe(false)
+  })
 
   it('retries a boot-time start failure', async () => {
+    await seedSettings(NAMED, { lastTunnelRunning: true })
     mockSpawn.mockImplementationOnce(() => {
-      throw new Error('spawn ENOENT');
-    });
-    vi.useFakeTimers();
-    apply(ctx);
-    await provided.initialReady();
-    expect(mockSpawn).toHaveBeenCalledTimes(1);
-    expect(provided.status().running).toBe(false);
+      throw new Error('spawn ENOENT')
+    })
+    vi.useFakeTimers()
+    apply(ctx)
+    await provided.initialReady()
+    expect(mockSpawn).toHaveBeenCalledTimes(1)
+    expect(provided.status().running).toBe(false)
 
-    await vi.advanceTimersByTimeAsync(5_000);
-    await flushRetry();
-    expect(mockSpawn).toHaveBeenCalledTimes(2);
-    expect(provided.status().running).toBe(true);
-  });
-});
+    await vi.advanceTimersByTimeAsync(5_000)
+    vi.useRealTimers()
+    await vi.waitFor(() => expect(mockSpawn).toHaveBeenCalledTimes(2))
+    expect(provided.status().running).toBe(true)
+  })
+
+  it('loads a legacy tunnel domain and starts the named tunnel on the webserver port', async () => {
+    await seedSettings(
+      { mode: 'quick', lanPort: 3080, pinSessionTtlHours: 24, ...NAMED },
+      { lastTunnelRunning: true },
+    )
+    apply(ctx)
+    await provided.initialReady()
+
+    expect(mockSpawn).toHaveBeenCalledTimes(1)
+    expect(provided.status()).toMatchObject({
+      running: true,
+      phase: 'ready',
+      publicUrl: 'https://test.example.com',
+    })
+    const config = await readFile(join(dshHome, 'dsh-maestro-remote', 'cloudflared-config.yml'), 'utf8')
+    expect(config).toContain('service: http://127.0.0.1:3099')
+
+    const raw = JSON.parse(await readFile(join(dshHome, 'dsh-maestro-remote', 'settings.json'), 'utf8'))
+    expect(raw.domains.tunnel).toMatchObject({
+      mode: 'quick',
+      lanPort: 3080,
+      pinSessionTtlHours: 24,
+      ...NAMED,
+    })
+  })
+})
+
+describe('tunnel apply() login notification', () => {
+  let dshHome: string
+  let realDshHome: string | undefined
+  let provided: any
+  let ctx: any
+  let notifierSend: ReturnType<typeof vi.fn>
+  let advertisedBase: string
+  let emitEntries: boolean
+  const TOKEN = 's3cr3t-token-123'
+
+  beforeEach(async () => {
+    realDshHome = process.env.DSH_HOME
+    dshHome = await mkdtemp(join(tmpdir(), 'dsh-notify-'))
+    process.env.DSH_HOME = dshHome
+    delete (globalThis as unknown as Record<string, unknown>).__maestroTunnelNotified
+    children.length = 0
+    mockSpawn.mockReset()
+    mockSpawn.mockImplementation(() => {
+      const child = new FakeChild()
+      children.push(child)
+      return child
+    })
+    provided = undefined
+    notifierSend = vi.fn(async () => ({ sent: true }))
+    advertisedBase = 'https://test.example.com/'
+    emitEntries = true
+    const webApp = { getAdvertisedUrl: () => advertisedBase }
+    ctx = {
+      effect: (fn: (...args: Array<unknown>) => unknown) => {
+        fn('maestro-tunnel')
+        return () => {}
+      },
+      logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn() },
+      get: (name: string) => {
+        if (name === 'maestroNotifier') return { send: notifierSend }
+        if (name === 'webApp') return webApp
+        return undefined
+      },
+      provide: (_name: string, value: unknown) => {
+        provided = value
+      },
+      webServer: { port: 3099 },
+      webApp,
+      emit: (_subject: unknown, event: string, base: string, entries: Array<{ label: string; url: string; open?: boolean }>) => {
+        if (event === 'webserver/entry-url' && emitEntries) {
+          entries.push({ label: 'dsh web', url: `${base}?token=${TOKEN}`, open: true })
+        }
+      },
+    }
+  })
+
+  afterEach(async () => {
+    vi.useRealTimers()
+    if (realDshHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = realDshHome
+    await rm(dshHome, { recursive: true, force: true })
+    resetForTests()
+  })
+
+  it('calls the notifier once on a settled start and leaks the token nowhere', async () => {
+    await seedSettings(NAMED, { lastTunnelRunning: true })
+    apply(ctx)
+    await provided.initialReady()
+
+    await vi.waitFor(() => expect(notifierSend).toHaveBeenCalledTimes(1))
+    expect(notifierSend).toHaveBeenCalledWith('telegram', undefined, {
+      text: expect.stringContaining(`<code>https://test.example.com/?token=${TOKEN}</code>`),
+    })
+    expect(provided.status().configWarning).toBeUndefined()
+
+    const logged = JSON.stringify([
+      ...ctx.logger.info.mock.calls,
+      ...ctx.logger.warn.mock.calls,
+    ])
+    expect(logged).not.toContain('token=')
+    expect(logged).not.toContain(TOKEN)
+    for (const file of ['settings.json', 'runtime.json']) {
+      const content = await readFile(join(dshHome, 'dsh-maestro-remote', file), 'utf8')
+      expect(content, file).not.toContain('token=')
+      expect(content, file).not.toContain(TOKEN)
+    }
+  })
+
+  it('deduplicates a manual Start right after the boot restore', async () => {
+    await seedSettings(NAMED, { lastTunnelRunning: true })
+    apply(ctx)
+    await provided.initialReady()
+    await vi.waitFor(() => expect(notifierSend).toHaveBeenCalledTimes(1))
+
+    await provided.stop()
+    await provided.start()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(notifierSend).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends the error text on a failed start', async () => {
+    await seedSettings({ hostname: 'test.example.com' })
+    apply(ctx)
+    await provided.initialReady()
+    const status = await provided.start()
+
+    expect(status.phase).toBe('error')
+    await vi.waitFor(() => expect(notifierSend).toHaveBeenCalledTimes(1))
+    const escaped = String(status.errorMessage)
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+    expect(notifierSend).toHaveBeenCalledWith('telegram', undefined, {
+      text: `<b>🚀 DSH Web is Ready</b>\n⚠️ Tunnel: ${escaped}`.replace('⚠️ Tunnel:', '<b>⚠️ Tunnel:</b>'),
+    })
+  })
+
+  it('sets configWarning when the advertised URL is the loopback origin', async () => {
+    advertisedBase = 'http://127.0.0.1:3082/'
+    await seedSettings(NAMED, { lastTunnelRunning: true })
+    apply(ctx)
+    await provided.initialReady()
+
+    const warning = provided.status().configWarning
+    expect(warning).toContain('web-runtime.publicUrl')
+    expect(warning).toContain('connection.trustedHosts')
+    expect(warning).toContain('test.example.com')
+    expect(ctx.logger.warn).toHaveBeenCalledWith(warning)
+
+    await vi.waitFor(() => expect(notifierSend).toHaveBeenCalledTimes(1))
+    const text = (notifierSend.mock.calls[0]?.[2] as { text: string }).text
+    expect(text).not.toContain('127.0.0.1:3082')
+    expect(text).not.toContain(TOKEN)
+    expect(text).toContain('Login link unavailable')
+    expect(text).toContain('web-runtime.publicUrl')
+  })
+
+  it('sets configWarning when no token entry exists and sends the linkless message', async () => {
+    emitEntries = false
+    await seedSettings(NAMED, { lastTunnelRunning: true })
+    apply(ctx)
+    await provided.initialReady()
+
+    expect(provided.status().configWarning).toBeDefined()
+    await vi.waitFor(() => expect(notifierSend).toHaveBeenCalledTimes(1))
+    expect(notifierSend).toHaveBeenCalledWith('telegram', undefined, {
+      text: expect.stringContaining('Login link unavailable'),
+    })
+  })
+})

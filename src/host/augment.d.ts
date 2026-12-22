@@ -10,6 +10,7 @@ import '@deepseek-ai/cordis'
 declare module '@deepseek-ai/cordis' {
   interface Context {
     webServer: { port: number; register: any }
+    webApp: { getAdvertisedUrl(): string }
     connection: { rpc: { handle: (channel: string, handler: any, opts?: any) => () => void; call: any } }
     logger?: { info?: (...args: any[]) => void; warn?: (...args: any[]) => void; error?: (...args: any[]) => void }
   }

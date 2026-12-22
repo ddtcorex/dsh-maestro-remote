@@ -24,6 +24,7 @@ export const REMOTE_CSS = `
 [data-remote-status] [data-remote-notice] { margin: 0; }
 [data-remote-status] [data-remote-notice][data-tone="ok"] { color: var(--dsw-alias-state-success-primary); }
 [data-remote-status] [data-remote-notice][data-tone="bad"] { color: var(--dsw-alias-state-error-primary); }
+[data-remote-status] [data-remote-warning] { margin: 4px 0 0; color: var(--dsw-alias-state-error-primary); }
 
 [data-remote-actions] { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 [data-remote-actions] button {
@@ -45,39 +46,18 @@ export const REMOTE_CSS = `
 [data-remote-hint] { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }
 [data-remote-control] { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-height: 36px; }
 
-/* Every row control gets the same box — the shared settings field box, copied
+/* The row control gets the same box — the shared settings field box, copied
    from the host's own form primitive (ui-primitives ConfigField) so this tab
    follows the shell instead of carrying a geometry of its own. Only
    min-height: 44px is Maestro's: it is the touch target AGENTS.md requires,
-   which the host's line-box sizing does not give.
-   The select takes the same box: this sheet draws no custom arrow (no
-   appearance:none, no background-image), so the UA reserves its own space and
-   an arrow-clearing padding override would only be a second geometry. */
-[data-remote-control] input[type="text"], [data-remote-control] select {
+   which the host's line-box sizing does not give. */
+[data-remote-control] input[type="text"] {
   min-height: 44px; padding: 6px 12px; border: 0.5px solid var(--dsw-alias-border-l4);
   border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-3);
   color: var(--dsw-alias-label-primary); font: inherit;
 }
-[data-remote-control] input:focus-visible, [data-remote-control] select:focus-visible {
+[data-remote-control] input:focus-visible {
   outline: 2px solid var(--dsw-alias-border-l2); outline-offset: 2px;
-}
-
-/* The checkbox is the one control the harness draws at its own size; without
-   this it rendered at the UA default 13px beside 32px fields in the same row. */
-[data-remote-control] input[type="checkbox"] {
-  width: 16px; height: 16px; margin: 0; flex: none;
-  accent-color: var(--dsw-alias-brand-primary, #0A84FF);
-}
-
-[data-remote-pin], [data-remote-lan] { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-[data-remote-pin] code, [data-remote-lan] code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  padding: 2px 6px; border-radius: 6px; background: var(--dsw-alias-bg-layer-2);
-}
-[data-remote-pin] button, [data-remote-lan] button {
-  min-height: 32px; padding: 0 10px; border-radius: 8px;
-  border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-1);
-  color: inherit; font: inherit; cursor: pointer;
 }
 
 @media (max-width: 640px) {
@@ -88,12 +68,7 @@ export const REMOTE_CSS = `
   /* Every field takes the full row width, with or without a Save button: the
      button stays on the same row and the input takes the rest. */
   [data-remote-control] { justify-content: flex-start; width: 100%; }
-  [data-remote-control] input[type="text"], [data-remote-control] input[type="password"], [data-remote-control] select { flex: 1 1 auto; min-width: 0; width: 100%; }
-  /* A checkbox row does not stack: label and hint stay left, the box is held
-     right as a 44px tap target on the same line. Stacked, it left a lone 16px
-     box on a line of its own under the label. */
-  [data-remote-row]:has(> [data-remote-control] > input[type="checkbox"]:only-child) { flex-direction: row; align-items: center; gap: 12px; }
-  [data-remote-row]:has(> [data-remote-control] > input[type="checkbox"]:only-child) [data-remote-control] { flex: none; width: auto; min-width: 44px; min-height: 44px; justify-content: center; }
+  [data-remote-control] input[type="text"] { flex: 1 1 auto; min-width: 0; width: 100%; }
 }
 
 @media (max-width: 480px) {
@@ -102,7 +77,6 @@ export const REMOTE_CSS = `
 
 /* iOS 16px field floor: the magnifier fires below this on a focused field. */
 @media (max-width: 1023px) and (pointer: coarse) {
-  html[data-mobile-nav-ios] [data-remote-root] input,
-  html[data-mobile-nav-ios] [data-remote-root] select { font-size: 16px !important; }
+  html[data-mobile-nav-ios] [data-remote-root] input { font-size: 16px !important; }
 }
 `

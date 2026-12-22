@@ -125,45 +125,9 @@ describe('dsh-maestro-remote settings stylesheet', () => {
     }
   })
 
-  it('gives the checkbox the harness size, not the UA default', () => {
-    // Measured 13x13 on the live dialog without this rule; the reference row
-    // draws 16x16 with the brand accent.
-    expect(REMOTE_CSS).toMatch(/input\[type="checkbox"\]\s*\{[^}]*width:\s*16px[^}]*height:\s*16px/s)
-  })
-
   it('every field control uses the shared settings box', () => {
     const body = fieldRuleBody(REMOTE_CSS, '[data-remote-control]')
     expect(body, 'remote fields must use the shared box from ConfigField').not.toBe('')
     expect(standardBox(body)).toBe(true)
-  })
-
-  it('the shared box never reaches the checkbox', () => {
-    // The harness draws a checkbox at 16px square. A field-box rule that also
-    // matched it would inflate it to 44px; the checkbox rule must stay separate.
-    // Asserted on the SELECTOR, which is the only place this token can appear.
-    // An earlier version checked the declaration body and could not fail.
-    const { selector } = fieldRule(REMOTE_CSS, '[data-remote-control]')
-    expect(selector, 'the field rule must exist').not.toBe('')
-    expect(selector, 'the field box must not select the checkbox — it would inherit 44px').not.toContain('checkbox')
-    expect(REMOTE_CSS).toMatch(/input\[type="checkbox"\]\s*\{[^}]*width:\s*16px/s)
-  })
-
-  it('the select shares the box rather than keeping padding of its own', () => {
-    // This sheet draws no custom arrow (no appearance:none, no background-image),
-    // so the UA reserves its own space and the shared padding applies unchanged.
-    // A padding override would be a second geometry.
-    //
-    // The selector must be matched the same way fieldRuleBody matches it: a bare
-    // `\[data-remote-control\][^{}]*` also matches the row container
-    // `[data-remote-control] { ... min-height: 36px }`, which is a layout rule,
-    // not a field box. Requiring a control in the selector list skips it.
-    const source = stripped(REMOTE_CSS)
-    const fieldRule = [...source.matchAll(/(\[data-remote-control\][^{}]*(?:input|select)[^{}]*)\{([^{}]*)\}/g)]
-      .find((m) => m[2]!.includes('min-height'))
-    expect(fieldRule?.[1], 'the field rule must exist and carry the select').toContain('select')
-
-    const pads = fieldRule?.[2]?.match(/padding:[^;]+;/g) ?? []
-    expect(pads, 'the field box must declare padding once, shared with select').toHaveLength(1)
-    expect(pads[0]).toMatch(/padding:\s*6px 12px/)
   })
 })

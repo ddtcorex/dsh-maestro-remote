@@ -1,18 +1,10 @@
 /**
  * dsh-maestro-remote — client bundle entry.
  *
- * Two modules share this bundle after absorbing dsh-maestro-patch:
- *   - the patch shim (viewport, apple-touch-icon, connection loopback),
- *     which must install its patches at load time, before anything else
- *     renders;
- *   - the `settings.section` id `maestro-remote` (order 31), Tunnel and LAN.
- *
- * Each apply is wrapped in its own try/catch so one broken surface cannot cost
- * the other its registration: a settings card that throws on mount must not
- * also take the viewport patch down with it.
+ * The bundle has one module: the `settings.section` id `maestro-remote`
+ * (order 31), named tunnel hostname, status and actions.
  */
 import * as React from 'react'
-import { apply as applyPatch } from './patch/index.js'
 import { TunnelSettings } from './remote/TunnelSettings.js'
 import { REMOTE_CSS } from './remote/styles.js'
 
@@ -57,12 +49,6 @@ function installStyleTag(css: string, pluginCss: string): () => void {
 
 export const inject = ['slots', 'connection'] as const
 
-const MODULES = [
-  ['patch', applyPatch],
-  ['remote', applySettings],
-] as const
-
-/** Guarded so one module failing cannot cost the other its registration. */
 function applySettings(ctx: any): void {
   const slots = ctx.get?.('slots')
   if (!slots?.inject || !slots?.register) return
@@ -95,12 +81,10 @@ function applySettings(ctx: any): void {
 }
 
 export function apply(ctx: any): void {
-  for (const [name, register] of MODULES) {
-    try {
-      register(ctx)
-    } catch (err) {
-      console.error(`[dsh-maestro-remote] ${name} client module failed to apply`, err)
-    }
+  try {
+    applySettings(ctx)
+  } catch (err) {
+    console.error('[dsh-maestro-remote] remote client module failed to apply', err)
   }
 }
 

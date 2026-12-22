@@ -318,15 +318,6 @@ export const DOMAIN_KEY_MAP: Record<string, string> = {
   tunnelHostname: 'tunnel.hostname',
   tunnelCredentialsFile: 'tunnel.credentialsFile',
   tunnelId: 'tunnel.id',
-  tunnelMode: 'tunnel.mode',
-  quickTarget: 'tunnel.quickTarget',
-  proxyPort: 'tunnel.proxyPort',
-  proxyHost: 'tunnel.proxyHost',
-  lanPinEnabled: 'tunnel.lanPinEnabled',
-  lanPort: 'tunnel.lanPort',
-  lanHost: 'tunnel.lanHost',
-  /** Login-cookie lifetime in hours for the remote PIN gate (0 = session cookie). */
-  pinSessionTtlHours: 'tunnel.pinSessionTtlHours',
 }
 
 /** Machine runtime state — never settings; owning adapters persist these in their own sidecar. */

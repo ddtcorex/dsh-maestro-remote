@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis';
-import { createRpcHandler, type NotifierLike, RPC_CHANNEL } from './rpc.js';
+import { createRpcHandler, RPC_CHANNEL } from './rpc.js';
 // Side-effect import: registers the `tunnel` domain validator with the embedded
 // store, so EVERY write to that domain is checked — not only the one that
 // arrives as a Settings save. `tunnel.ts` imports it too for the sibling row.
@@ -8,7 +8,7 @@ import './tunnel-validator.js';
 export { RPC_CHANNEL };
 
 /**
- * The tunnel, proxy and PIN endpoints.
+ * The tunnel endpoints.
  *
  * These endpoints are served here by the `maestroTunnel` service the sibling
  * row provides.
@@ -34,10 +34,9 @@ export default {
         );
         return () => {};
       }
-      const notifier = (ctx as any).get?.('maestroNotifier') as NotifierLike | undefined;
       const dispose = (ctx as any).connection.rpc.handle(
         RPC_CHANNEL,
-        createRpcHandler({ tunnel, notifier, logger: (ctx as any).logger }),
+        createRpcHandler({ tunnel }),
       );
       return () => {
         try {

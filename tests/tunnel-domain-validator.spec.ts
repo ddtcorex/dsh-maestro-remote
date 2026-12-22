@@ -1,21 +1,9 @@
 /**
- * The `tunnel` domain is remote's, but until now NOTHING validated it except
- * one RPC handler, and only on the keys that handler happened to know.
- *
- * The store accepts a write to an unregistered domain as-is by design, and
- * remote registered no validator at all. So every OTHER path that reaches the
- * shared file wrote `domains.tunnel` unchecked: `maestro.lanPin.setEnabled`
- * (bypasses the SAVABLE set entirely, which is correct — `lanPinEnabled` is
- * deliberately not savable from the Settings card — and therefore also
- * unvalidated), the tunnel-profile applier after a harness sync, and any future
- * caller. A bad value lands in the file that the proxy, the cloudflared
- * controller and the PIN gate all read at boot.
- *
- * `defineDomain` validates the MERGED domain on every write, so the validator
- * has to accept a whole `tunnel` object, not just a patch. It therefore checks
- * the same fields `saveTunnelConfig` checks, plus `lanPinEnabled`, and stays
- * silent about keys it does not own so a foreign writer is not blocked by this
- * plugin's rules.
+ * The `tunnel` domain is remote's. `defineDomain` validates the MERGED domain
+ * on every write, so the validator has to accept a whole `tunnel` object, not
+ * just a patch. It checks the named-tunnel fields this plugin owns and stays
+ * silent about keys it does not own — including retired proxy/PIN/LAN keys
+ * that remain in an existing settings file — so a legacy file still loads.
  */
 import { describe, expect, it } from 'vitest'
 import { mkdtempSync } from 'node:fs'
@@ -30,19 +18,27 @@ describe('tunnel domain validator', () => {
     expect(definedDomains()).toContain('tunnel')
   })
 
-  it('accepts a well-formed tunnel domain', () => {
-    expect(
-      tunnelValidator.parse({
-        mode: 'public',
-        id: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
-        hostname: 'tunnel.example.invalid',
-        credentialsFile: '/srv/secrets/aaaaaaaa-credentials.json',
-        proxyPort: 3081,
-        proxyHost: '127.0.0.1',
-        lanPinEnabled: true,
-        pinSessionTtlHours: 12,
-      }),
-    ).toEqual({ ok: true })
+  it('accepts a legacy domain carrying retired keys beside the named fields, and keeps the named keys', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'remote-tunnel-'))
+    const legacy = {
+      mode: 'quick',
+      lanPort: 3080,
+      pinSessionTtlHours: 24,
+      id: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+      hostname: 'tunnel.example.invalid',
+      credentialsFile: '/srv/secrets/aaaaaaaa-credentials.json',
+    }
+    expect(tunnelValidator.parse(legacy)).toEqual({ ok: true })
+    await set('tunnel', legacy, { dshHome: dir })
+    const doc = await load({ dshHome: dir })
+    expect(doc.domains.tunnel).toMatchObject({
+      id: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+      hostname: 'tunnel.example.invalid',
+      credentialsFile: '/srv/secrets/aaaaaaaa-credentials.json',
+      mode: 'quick',
+      lanPort: 3080,
+      pinSessionTtlHours: 24,
+    })
   })
 
   it('rejects a non-object domain', () => {
@@ -50,25 +46,9 @@ describe('tunnel domain validator', () => {
     expect(tunnelValidator.parse([]).ok).toBe(false)
   })
 
-  it('rejects a non-boolean lanPinEnabled', () => {
-    expect(tunnelValidator.parse({ lanPinEnabled: 'yes' }).ok).toBe(false)
-    expect(tunnelValidator.parse({ lanPinEnabled: 1 }).ok).toBe(false)
-  })
-
-  it('rejects an out-of-range or fractional proxyPort', () => {
-    expect(tunnelValidator.parse({ proxyPort: 70000 }).ok).toBe(false)
-    expect(tunnelValidator.parse({ proxyPort: -1 }).ok).toBe(false)
-    expect(tunnelValidator.parse({ proxyPort: 1.5 }).ok).toBe(false)
-  })
-
-  it('accepts proxyPort 0, which asks the OS for a free port', () => {
-    expect(tunnelValidator.parse({ proxyPort: 0 }).ok).toBe(true)
-  })
-
-  it('rejects a negative or fractional pinSessionTtlHours', () => {
-    expect(tunnelValidator.parse({ pinSessionTtlHours: -1 }).ok).toBe(false)
-    expect(tunnelValidator.parse({ pinSessionTtlHours: 1.5 }).ok).toBe(false)
-    expect(tunnelValidator.parse({ pinSessionTtlHours: 0 }).ok).toBe(true)
+  it('rejects a non-string hostname or credentialsFile', () => {
+    expect(tunnelValidator.parse({ hostname: 123 }).ok).toBe(false)
+    expect(tunnelValidator.parse({ credentialsFile: 123 }).ok).toBe(false)
   })
 
   it('rejects a tunnel id that is not a UUID', () => {
@@ -79,22 +59,24 @@ describe('tunnel domain validator', () => {
   })
 
   it('says which key was wrong', () => {
-    const result = tunnelValidator.parse({ proxyPort: 70000 })
+    const result = tunnelValidator.parse({ id: 'a-readable-name' })
     expect(result.ok).toBe(false)
-    expect(result.ok === false && result.error).toContain('proxyPort')
+    expect(result.ok === false && result.error).toContain('id')
   })
 
   it('ignores keys it does not own', () => {
     expect(tunnelValidator.parse({ someOtherPluginKey: { deep: true } }).ok).toBe(true)
+    expect(tunnelValidator.parse({ mode: 'quick', lanPort: 3080, pinSessionTtlHours: 24 }).ok).toBe(true)
   })
 
   it('blocks a bad write through the store, not only through the validator', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'remote-tunnel-'))
-    await set('tunnel', { proxyPort: 3081 }, { dshHome: dir })
+    const good = 'a6a31b92-1111-2222-3333-444455556666'
+    await set('tunnel', { id: good }, { dshHome: dir })
 
-    await expect(set('tunnel', { proxyPort: 70000 }, { dshHome: dir })).rejects.toThrow(/proxyPort/)
+    await expect(set('tunnel', { id: 'a-readable-name' }, { dshHome: dir })).rejects.toThrow(/id/)
 
     const doc = await load({ dshHome: dir })
-    expect((doc.domains.tunnel as { proxyPort?: unknown }).proxyPort).toBe(3081)
+    expect((doc.domains.tunnel as { id?: unknown }).id).toBe(good)
   })
 })

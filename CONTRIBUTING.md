@@ -1,6 +1,6 @@
 # Contributing to dsh-maestro-remote
 
-Thank you for contributing to **dsh-maestro-remote** (`@ddtcorex/dsh-maestro-remote`) — remote access plugin for DeepSeek Harness: a Cloudflare tunnel (quick or named) plus a LAN remote proxy so a DSH session can be reached from outside the machine, gated by a second PIN.
+Thank you for contributing to **dsh-maestro-remote** (`@ddtcorex/dsh-maestro-remote`) — the named Cloudflare tunnel plugin for DeepSeek Harness, behind DSH 0.3.x native remote access.
 
 ## Getting Started
 
@@ -70,7 +70,7 @@ pnpm build       # tsc -> lib/
 test -f lib/index.js && echo "build ok"
 ```
 
-A tunnel change must be validated live (real start/stop + proxy round-trip), not just by unit tests — see `AGENTS.md`.
+A tunnel change must be validated live (real tunnel start/stop and native sign-in through the tunnel hostname), not just by unit tests — see `AGENTS.md`.
 
 Do not claim verified/done/clean without having actually run the checks — be ready to paste exact command output in the PR.
 
