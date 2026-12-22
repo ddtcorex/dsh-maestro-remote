@@ -43,11 +43,16 @@ describe('tunnel apply() self-healing', () => {
   let realDshHome: string | undefined
   let provided: any
   let ctx: any
+  let notifierSend: ReturnType<typeof vi.fn>
+  let advertisedBase: string
+  let emitEntries: boolean
+  const TOKEN = 's3cr3t-token-123'
 
   beforeEach(async () => {
     realDshHome = process.env.DSH_HOME
     dshHome = await mkdtemp(join(tmpdir(), 'dsh-watchdog-'))
     process.env.DSH_HOME = dshHome
+    delete (globalThis as unknown as Record<string, unknown>).__maestroTunnelNotified
     children.length = 0
     mockSpawn.mockReset()
     mockSpawn.mockImplementation(() => {
@@ -56,17 +61,31 @@ describe('tunnel apply() self-healing', () => {
       return child
     })
     provided = undefined
+    notifierSend = vi.fn(async () => ({ sent: true }))
+    advertisedBase = 'https://test.example.com/'
+    emitEntries = true
+    const webApp = { getAdvertisedUrl: () => advertisedBase }
     ctx = {
       effect: (fn: (...args: Array<unknown>) => unknown) => {
         fn('maestro-tunnel')
         return () => {}
       },
       logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn() },
-      get: () => undefined,
+      get: (name: string) => {
+        if (name === 'maestroNotifier') return { send: notifierSend }
+        if (name === 'webApp') return webApp
+        return undefined
+      },
       provide: (_name: string, value: unknown) => {
         provided = value
       },
       webServer: { port: 3099 },
+      webApp,
+      emit: (_subject: unknown, event: string, base: string, entries: Array<{ label: string; url: string; open?: boolean }>) => {
+        if (event === 'webserver/entry-url' && emitEntries) {
+          entries.push({ label: 'dsh web', url: `${base}?token=${TOKEN}`, open: true })
+        }
+      },
     }
   })
 
@@ -150,6 +169,146 @@ describe('tunnel apply() self-healing', () => {
       lanPort: 3080,
       pinSessionTtlHours: 24,
       ...NAMED,
+    })
+  })
+})
+
+describe('tunnel apply() login notification', () => {
+  let dshHome: string
+  let realDshHome: string | undefined
+  let provided: any
+  let ctx: any
+  let notifierSend: ReturnType<typeof vi.fn>
+  let advertisedBase: string
+  let emitEntries: boolean
+  const TOKEN = 's3cr3t-token-123'
+
+  beforeEach(async () => {
+    realDshHome = process.env.DSH_HOME
+    dshHome = await mkdtemp(join(tmpdir(), 'dsh-notify-'))
+    process.env.DSH_HOME = dshHome
+    delete (globalThis as unknown as Record<string, unknown>).__maestroTunnelNotified
+    children.length = 0
+    mockSpawn.mockReset()
+    mockSpawn.mockImplementation(() => {
+      const child = new FakeChild()
+      children.push(child)
+      return child
+    })
+    provided = undefined
+    notifierSend = vi.fn(async () => ({ sent: true }))
+    advertisedBase = 'https://test.example.com/'
+    emitEntries = true
+    const webApp = { getAdvertisedUrl: () => advertisedBase }
+    ctx = {
+      effect: (fn: (...args: Array<unknown>) => unknown) => {
+        fn('maestro-tunnel')
+        return () => {}
+      },
+      logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn() },
+      get: (name: string) => {
+        if (name === 'maestroNotifier') return { send: notifierSend }
+        if (name === 'webApp') return webApp
+        return undefined
+      },
+      provide: (_name: string, value: unknown) => {
+        provided = value
+      },
+      webServer: { port: 3099 },
+      webApp,
+      emit: (_subject: unknown, event: string, base: string, entries: Array<{ label: string; url: string; open?: boolean }>) => {
+        if (event === 'webserver/entry-url' && emitEntries) {
+          entries.push({ label: 'dsh web', url: `${base}?token=${TOKEN}`, open: true })
+        }
+      },
+    }
+  })
+
+  afterEach(async () => {
+    vi.useRealTimers()
+    if (realDshHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = realDshHome
+    await rm(dshHome, { recursive: true, force: true })
+    resetForTests()
+  })
+
+  it('calls the notifier once on a settled start and leaks the token nowhere', async () => {
+    await seedSettings(NAMED, { lastTunnelRunning: true })
+    apply(ctx)
+    await provided.initialReady()
+
+    await vi.waitFor(() => expect(notifierSend).toHaveBeenCalledTimes(1))
+    expect(notifierSend).toHaveBeenCalledWith('telegram', undefined, {
+      text: expect.stringContaining(`<code>https://test.example.com/?token=${TOKEN}</code>`),
+    })
+    expect(provided.status().configWarning).toBeUndefined()
+
+    const logged = JSON.stringify([
+      ...ctx.logger.info.mock.calls,
+      ...ctx.logger.warn.mock.calls,
+    ])
+    expect(logged).not.toContain('token=')
+    expect(logged).not.toContain(TOKEN)
+    for (const file of ['settings.json', 'runtime.json']) {
+      const content = await readFile(join(dshHome, 'dsh-maestro-remote', file), 'utf8')
+      expect(content, file).not.toContain('token=')
+      expect(content, file).not.toContain(TOKEN)
+    }
+  })
+
+  it('deduplicates a manual Start right after the boot restore', async () => {
+    await seedSettings(NAMED, { lastTunnelRunning: true })
+    apply(ctx)
+    await provided.initialReady()
+    await vi.waitFor(() => expect(notifierSend).toHaveBeenCalledTimes(1))
+
+    await provided.stop()
+    await provided.start()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(notifierSend).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends the error text on a failed start', async () => {
+    await seedSettings({ hostname: 'test.example.com' })
+    apply(ctx)
+    await provided.initialReady()
+    const status = await provided.start()
+
+    expect(status.phase).toBe('error')
+    await vi.waitFor(() => expect(notifierSend).toHaveBeenCalledTimes(1))
+    const escaped = String(status.errorMessage)
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+    expect(notifierSend).toHaveBeenCalledWith('telegram', undefined, {
+      text: `<b>🚀 DSH Web is Ready</b>\n⚠️ Tunnel: ${escaped}`.replace('⚠️ Tunnel:', '<b>⚠️ Tunnel:</b>'),
+    })
+  })
+
+  it('sets configWarning when the advertised URL is the loopback origin', async () => {
+    advertisedBase = 'http://127.0.0.1:3082/'
+    await seedSettings(NAMED, { lastTunnelRunning: true })
+    apply(ctx)
+    await provided.initialReady()
+
+    const warning = provided.status().configWarning
+    expect(warning).toContain('web-runtime.publicUrl')
+    expect(warning).toContain('connection.trustedHosts')
+    expect(warning).toContain('test.example.com')
+    expect(ctx.logger.warn).toHaveBeenCalledWith(warning)
+  })
+
+  it('sets configWarning when no token entry exists and sends the linkless message', async () => {
+    emitEntries = false
+    await seedSettings(NAMED, { lastTunnelRunning: true })
+    apply(ctx)
+    await provided.initialReady()
+
+    expect(provided.status().configWarning).toBeDefined()
+    await vi.waitFor(() => expect(notifierSend).toHaveBeenCalledTimes(1))
+    expect(notifierSend).toHaveBeenCalledWith('telegram', undefined, {
+      text: expect.stringContaining('Login link unavailable'),
     })
   })
 })

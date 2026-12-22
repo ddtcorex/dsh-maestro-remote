@@ -24,6 +24,7 @@ export const REMOTE_CSS = `
 [data-remote-status] [data-remote-notice] { margin: 0; }
 [data-remote-status] [data-remote-notice][data-tone="ok"] { color: var(--dsw-alias-state-success-primary); }
 [data-remote-status] [data-remote-notice][data-tone="bad"] { color: var(--dsw-alias-state-error-primary); }
+[data-remote-status] [data-remote-warning] { margin: 4px 0 0; color: var(--dsw-alias-state-error-primary); }
 
 [data-remote-actions] { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 [data-remote-actions] button {

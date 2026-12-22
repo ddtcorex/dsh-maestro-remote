@@ -3,6 +3,8 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { loadUserConfig, saveUserConfig } from './config-store.js'
+import { findTokenLoginUrl, type Entry } from './login-url.js'
+import { notifyTunnelReady } from './startup-notify.js'
 import { createTunnelWatchdog } from './tunnel-watchdog.js'
 import { createSerializedWriter } from './serialized-writes.js'
 // Side-effect import: registers the `tunnel` domain validator with the embedded
@@ -129,6 +131,8 @@ export interface TunnelStatus {
   publicUrl?: string
   phase: 'idle' | 'starting' | 'ready' | 'error'
   errorMessage?: string
+  /** Set when the tunnel is ready but the machine profile does not advertise/trust the tunnel hostname. */
+  configWarning?: string
 }
 
 export interface TunnelController {
@@ -219,6 +223,43 @@ export function apply(ctx: Context): void {
     if (!status.running) watchdog.notifyDown()
   }
 
+  function advertisedBase(): string | undefined {
+    const webApp = (ctx as any).webApp ?? (ctx as any).get?.('webApp')
+    if (typeof webApp?.getAdvertisedUrl !== 'function') return undefined
+    try {
+      return String(webApp.getAdvertisedUrl())
+    } catch {
+      return undefined
+    }
+  }
+
+  function collectLoginUrl(base: string): string | undefined {
+    const entries: Entry[] = []
+    try {
+      ;(ctx as any).emit?.(ctx.webServer, 'webserver/entry-url', base, entries)
+    } catch {
+      return undefined
+    }
+    return findTokenLoginUrl(base, entries)
+  }
+
+  function configWarningFor(hostname: string, base: string | undefined, loginUrl: string | undefined): string | undefined {
+    let originMatches = false
+    if (base !== undefined) {
+      try {
+        originMatches = new URL(base).origin === `https://${hostname}`
+      } catch {
+        originMatches = false
+      }
+    }
+    if (originMatches && loginUrl !== undefined) return undefined
+    return `The tunnel hostname is not the advertised URL. Set web-runtime.publicUrl to https://${hostname}/ and connection.trustedHosts to ${hostname} in the machine profile.`
+  }
+
+  function notifierService(): import('./startup-notify.js').NotifierLike | undefined {
+    return (ctx as any).get?.('maestroNotifier')
+  }
+
   /** Wire process-exit tracking for a freshly started tunnel handle. */
   function watchExit(handle: NamedTunnelHandle): () => void {
     return handle.onExit((code, spawnError) => {
@@ -255,16 +296,42 @@ export function apply(ctx: Context): void {
           port,
         })
         const handle = startNamedTunnel({ configPath, tunnelId: userConfig.tunnelId })
-        current = { handle, url: `https://${userConfig.tunnelHostname}`, disposeExit: watchExit(handle) }
-        status = { running: true, publicUrl: current.url, phase: 'ready' }
+        const hostname = userConfig.tunnelHostname
+        const base = advertisedBase()
+        const loginUrl = base === undefined ? undefined : collectLoginUrl(base)
+        const configWarning = configWarningFor(hostname, base, loginUrl)
+        if (configWarning !== undefined) ctx.logger?.warn?.(configWarning)
+        current = { handle, url: `https://${hostname}`, disposeExit: watchExit(handle) }
+        status = {
+          running: true,
+          publicUrl: current.url,
+          phase: 'ready',
+          ...(configWarning !== undefined ? { configWarning } : {}),
+        }
         // A stop() that raced this start already persisted the intent: writing
         // `true` now would resurrect a tunnel the user just turned off.
         if (!abort.signal.aborted) await persistLastTunnelRunning(true)
         watchdog.notifyUp()
+        if (!abort.signal.aborted) {
+          notifyTunnelReady({
+            status: () => status,
+            loginUrl: () => loginUrl,
+            notifier: notifierService,
+            logger: ctx.logger,
+            hostname,
+          })
+        }
       } catch (err) {
         if (!abort.signal.aborted) {
           status = { running: false, phase: 'error', errorMessage: err instanceof Error ? err.message : String(err) }
           watchdog.notifyDown()
+          notifyTunnelReady({
+            status: () => status,
+            loginUrl: () => undefined,
+            notifier: notifierService,
+            logger: ctx.logger,
+            hostname: userConfig.tunnelHostname,
+          })
         }
       } finally {
         // Only clear our own in-flight record: a stop-then-start sequence may

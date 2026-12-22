@@ -1,4 +1,4 @@
-/** Provider-neutral notifier contract slice plus the startup message this plugin owns. */
+/** Provider-neutral notifier contract slice plus the tunnel-ready message this plugin owns. */
 
 export interface NotifyDeliveryResult {
   sent: boolean
@@ -14,83 +14,70 @@ export interface NotifierLike {
   send(providerId: string, target: Record<string, unknown> | undefined, message: { text: string }): Promise<NotifyDeliveryResult>
 }
 
-export interface StartupNotifyDependencies {
-  initialReady: () => Promise<void>
-  readPin: () => Promise<string>
-  status: () => { running: boolean; publicUrl?: string; errorMessage?: string }
-  /** Optional notifier service; when absent the startup update is skipped entirely. May be a lazy provider to handle service registration order. */
+export interface NotifyDeps {
+  status: () => { running: boolean; publicUrl?: string; phase: string; errorMessage?: string; configWarning?: string }
+  loginUrl: () => string | undefined
+  /** Optional notifier service; when absent the update is skipped entirely. May be a lazy provider to handle service registration order. */
   notifier?: NotifierLike | (() => NotifierLike | undefined)
   logger?: { info?: (...args: any[]) => void; warn?: (...args: any[]) => void }
+  hostname?: string
 }
 
 function escapeHtml(value: string): string {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
 }
 
-function startupText({ pin, tunnel }: {
-  pin: string
-  tunnel: { running: boolean; publicUrl?: string; errorMessage?: string }
-}): string {
-  const pinEsc = escapeHtml(pin)
-  const lines: string[] = []
-  lines.push('<b>🚀 DSH Web is Ready</b>')
-  lines.push(`<b>🔑 PIN:</b> <code>${pinEsc}</code>`)
-  if (tunnel.running && tunnel.publicUrl !== undefined) {
-    const urlEsc = escapeHtml(tunnel.publicUrl)
-    lines.push(`<b>🌐 Public URL:</b> ${urlEsc}`)
-  } else if (tunnel.errorMessage !== undefined) lines.push(`<b>⚠️ Tunnel:</b> ${escapeHtml(tunnel.errorMessage)}`)
-  else lines.push('<b>⚠️ Tunnel:</b> not running')
+function tunnelReadyText(
+  state: { running: boolean; publicUrl?: string; errorMessage?: string },
+  loginUrl: string | undefined,
+  hostname: string | undefined,
+): string {
+  const lines = ['<b>🚀 DSH Web is Ready</b>']
+  if (state.running) {
+    if (loginUrl !== undefined) {
+      lines.push(`<b>🔗 Login:</b> <code>${escapeHtml(loginUrl)}</code>`)
+    } else {
+      if (state.publicUrl !== undefined) lines.push(`<b>🌐 Public URL:</b> ${escapeHtml(state.publicUrl)}`)
+      lines.push(`<b>⚠️ Login link unavailable — set web-runtime.publicUrl and connection.trustedHosts for ${escapeHtml(hostname ?? '')}</b>`)
+    }
+  } else {
+    lines.push(`<b>⚠️ Tunnel:</b> ${escapeHtml(state.errorMessage ?? 'not running')}`)
+  }
   return lines.join('\n')
 }
 
-/** Send one optional, protected startup update after the tunnel reaches its ready boundary. Never throws. */
-export function scheduleStartupNotification(dependencies: StartupNotifyDependencies): void {
-  void dependencies.initialReady().then(async () => {
-    // Dedupe across fiber reloads in the same process: Cordis may re-apply
-    // maestro-tunnel multiple times during a crash loop (e.g. EADDRINUSE).
-    // Without this guard each reload schedules another .then
-    // that fires after its own initialReady resolves, producing N duplicate
-    // Telegram messages for N reloads. Use a process-global flag so all
-    // fibers in this Node process share the same sentinel.
-    const g = globalThis as unknown as { __maestroStartupNotified?: number }
+/**
+ * Send one optional, protected tunnel-ready update. Never throws and never
+ * logs the login URL or its token. Deduplicated per process within 60 s across
+ * fiber reloads and boot-restore + manual Start pairs.
+ */
+export function notifyTunnelReady(deps: NotifyDeps): void {
+  try {
+    const g = globalThis as unknown as { __maestroTunnelNotified?: number }
     const now = Date.now()
-    if (g.__maestroStartupNotified !== undefined && now - g.__maestroStartupNotified < 60_000) {
-      dependencies.logger?.info?.('maestro-telegram: startup notification skipped (deduped)')
+    if (g.__maestroTunnelNotified !== undefined && now - g.__maestroTunnelNotified < 60_000) {
+      deps.logger?.info?.('maestro-telegram: startup notification skipped (deduped)')
       return
     }
-    g.__maestroStartupNotified = now
-    const raw = dependencies.notifier
+    g.__maestroTunnelNotified = now
+    const raw = deps.notifier
     const notifier = typeof raw === 'function' ? (raw as () => NotifierLike | undefined)() : raw
     if (notifier === undefined) return
-    const pin = await dependencies.readPin()
-    const delivery = await notifier.send(
-      'telegram',
-      undefined,
-      {
-        text: startupText({
-          pin,
-          tunnel: dependencies.status(),
-        }),
-      },
-    )
-    if (delivery.sent) {
-      dependencies.logger?.info?.('maestro-telegram: startup notification delivered')
-    } else if (delivery.reason === 'request-failed') {
-      dependencies.logger?.warn?.('maestro-telegram: startup notification failed')
+    const state = deps.status()
+    const loginUrl = state.running ? deps.loginUrl() : undefined
+    if (state.running && loginUrl === undefined) {
+      deps.logger?.warn?.(
+        `maestro-telegram: login link unavailable — set web-runtime.publicUrl and connection.trustedHosts for ${deps.hostname ?? ''}`,
+      )
     }
-  }).catch(() => {
-    dependencies.logger?.warn?.('maestro-telegram: startup notification failed')
-  })
-}
-
-/**
- * Telegram copy for a public PIN rotation.
- *
- * Message text belongs with the plugin that sends it, not with the transport:
- * dsh-maestro-notifier's own rule is "transport only, never move domain copy
- * into this package". The text belongs to the endpoint owner, and the
- * rotatePin endpoint lives here.
- */
-export function pinRotationText(pin: string): string {
-  return `DSH public access PIN was rotated\nNew PIN: ${pin}`
+    const text = tunnelReadyText(state, loginUrl, deps.hostname)
+    Promise.resolve(notifier.send('telegram', undefined, { text }))
+      .then((delivery) => {
+        if (delivery.sent) deps.logger?.info?.('maestro-telegram: startup notification delivered')
+        else if (delivery.reason === 'request-failed') deps.logger?.warn?.('maestro-telegram: startup notification failed')
+      })
+      .catch(() => deps.logger?.warn?.('maestro-telegram: startup notification failed'))
+  } catch {
+    deps.logger?.warn?.('maestro-telegram: startup notification failed')
+  }
 }

@@ -162,6 +162,17 @@ describe('TunnelSettings', () => {
     }
   })
 
+  it('renders the host configWarning when present', async () => {
+    const warning =
+      'The tunnel hostname is not the advertised URL. Set web-runtime.publicUrl to https://tunnel.example.com/ and connection.trustedHosts to tunnel.example.com in the machine profile.'
+    const { container } = render(<TunnelSettings rpcCall={rpc({}, { configWarning: warning })} />)
+
+    await waitFor(() => {
+      expect(screen.getByText(warning)).toBeInTheDocument()
+    })
+    expect(container.querySelector('[data-remote-warning]')).toBeInTheDocument()
+  })
+
   it('keeps its Start and Stop actions on their endpoints', async () => {
     const stopped = vi.fn(async (endpoint: string) => {
       if (endpoint === 'maestro.status') return { running: false, phase: 'idle' }

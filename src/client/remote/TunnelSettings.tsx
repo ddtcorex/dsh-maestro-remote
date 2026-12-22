@@ -117,10 +117,15 @@ export function TunnelSettings(props: { rpcCall: RpcCall }) {
           { 'data-remote-status': '' },
           notice
             ? React.createElement('p', { 'data-remote-notice': '', 'data-tone': notice.tone, role: 'status' }, notice.text)
-            : React.createElement('span', null,
-                running
-                  ? (phase === 'ready' ? 'Tunnel running.' : `Tunnel ${phase ?? 'starting'}…`)
-                  : (phase === 'error' ? `Tunnel error: ${status?.errorMessage ?? 'unknown'}` : 'Tunnel stopped.'),
+            : React.createElement(React.Fragment, null,
+                React.createElement('span', null,
+                  running
+                    ? (phase === 'ready' ? 'Tunnel running.' : `Tunnel ${phase ?? 'starting'}…`)
+                    : (phase === 'error' ? `Tunnel error: ${status?.errorMessage ?? 'unknown'}` : 'Tunnel stopped.'),
+                ),
+                typeof status?.configWarning === 'string' && status.configWarning !== ''
+                  ? React.createElement('p', { 'data-remote-warning': '', role: 'status' }, status.configWarning)
+                  : null,
               ),
         ),
       ),
