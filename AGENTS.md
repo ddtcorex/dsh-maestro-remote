@@ -22,7 +22,7 @@ Part of the Maestro Harness suite. Host half + client half (settings/slot UI).
 - `src/host/rpc.ts`: loopback RPC on `/dsh-maestro-remote`: `maestro.status`, `maestro.tunnelStart`, `maestro.tunnelStop`, `maestro.getConfig`, `maestro.saveConfig` (savable keys: `id`, `credentialsFile`, `hostname`).
 - `src/host/tunnel-watchdog.ts`: backoff retry policy that keeps restarting the tunnel while `lastTunnelRunning` is set.
 - `src/host/serialized-writes.ts`: serializes the `lastTunnelRunning` writes so `start()` and `stop()` cannot interleave.
-- `src/host/patch/` and `src/client/patch/`: the `maestro-patch` row (BlockAssembler restore; viewport, apple-touch-icon, connection loopback), absorbed from `dsh-maestro-patch`. It stays its own row so the patches work with the tunnel off.
+- `src/host/patch/`: the `maestro-patch` row (host BlockAssembler restore), absorbed from `dsh-maestro-patch`. It stays its own row so the patch works with the tunnel off.
 - `src/client/index.tsx` + `src/client/remote/`: the `maestro-remote` settings section (id `maestro-remote`, order 31): named tunnel hostname, status and actions.
 - `src/host/augment.d.ts` — local structural types (do NOT import from `deepseek-harness`).
 - `tests/remote.test.ts` + `tests/startup-notify.test.ts` — vitest suites.
