@@ -2,7 +2,7 @@
 
 Remote access plugin for the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness):
 it runs a named Cloudflare tunnel so a DSH session can be reached from outside the machine
-through DSH 0.3.x **native remote access**.
+through DSH 0.3.x and 0.4.x **native remote access**.
 
 Part of the Maestro Harness suite (`dsh-maestro-*`). Three Cordis patch rows:
 `dsh-maestro-remote-rpc` (loopback RPC), `dsh-maestro-tunnel` (the named tunnel provider)
@@ -68,7 +68,7 @@ can never silently flip tunnel state.
 ## Requirements
 
 - Node.js `^24.22.3 || >=26.13.1` and pnpm 11+.
-- DSH 0.3.x only: `engines.dsh` and the `@deepseek-ai/dsh-client-*` peers are `>=0.3.0-0 <0.4.0-0`, and the cordis peer is `~4.2.0`.
+- DSH 0.3.x and 0.4.x: `engines.dsh` and the `@deepseek-ai/dsh-client-*` peers are `>=0.3.0-0 <0.5.0-0`, and the cordis peer is `~4.2.0 || ~4.3.0`.
 - `cloudflared` on PATH.
 
 ## Install

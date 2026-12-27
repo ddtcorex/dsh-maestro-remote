@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Support DSH 0.4.x beside 0.3.x: `engines.dsh` and every `@deepseek-ai/dsh-*` peer are `>=0.3.0-0 <0.5.0-0`, the cordis peer is `~4.2.0 || ~4.3.0`, and devDependencies type-check against DSH 0.4.0-rc.1 and cordis 4.3.0.
+
 ### Breaking
 
 - Remote access now uses DSH 0.3.x native remote access. The plugin keeps only the named cloudflared tunnel, with its single ingress pointed at the `dsh web` port; the remote proxy, PIN gate, LAN proxy, quick tunnel, PIN/LAN settings and the `maestro.getPin`, `maestro.rotatePin`, `maestro.lanPin.*` and `maestro.proxyStatus` RPC endpoints are removed. The plugin reads and writes only its own `~/.dsh/dsh-maestro-remote/settings.json`; the old shared-store migration and the retired config keys are gone, so an existing install needs its tunnel identity written there. Set `web-runtime.publicUrl` and `connection.trustedHosts` in each machine profile and point the tunnel ingress at the `dsh web` port (3082 on the harness machines).
