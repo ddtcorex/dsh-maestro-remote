@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Remote-access tunneling plugin for the DeepSeek Harness (DSH): runs a named cloudflared tunnel to the `dsh web` port behind DSH 0.3.x native remote access, and, when the optional `dsh-maestro-notifier` plugin is present, sends the native token login URL on tunnel ready.
+Remote-access tunneling plugin for the DeepSeek Harness (DSH): runs a named cloudflared tunnel to the `dsh web` port behind DSH 0.3.x and 0.4.x native remote access, and, when the optional `dsh-maestro-notifier` plugin is present, sends the native token login URL on tunnel ready.
 
 Names by boundary: npm package = `@ddtcorex/dsh-maestro-remote`; three Cordis patch rows in `cordis.patch.yml`: `dsh-maestro-remote-rpc` (channel `/dsh-maestro-remote`), `dsh-maestro-tunnel` and `maestro-patch` (host BlockAssembler restore). It registers no tools (`ctx.tools.register` is never called); its surface is the `maestroTunnel` service, the RPC channel and the settings section.
 
